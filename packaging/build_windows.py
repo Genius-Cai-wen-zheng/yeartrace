@@ -171,7 +171,7 @@ def source_inventory() -> dict:
     }
 
 
-def make_zip(files: dict[str, bytes], target: Path | io.BytesIO) -> None:
+def make_zip(files: dict[str, bytes], target: Path | io.BytesIO, *, compress: bool = True) -> None:
     """Fixed ordering and timestamps. The archive never contains user-side state."""
     names: set[str] = set()
     with zipfile.ZipFile(target, "w") as archive:
@@ -184,7 +184,10 @@ def make_zip(files: dict[str, bytes], target: Path | io.BytesIO) -> None:
             info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
-            archive.writestr(info, files[name], compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+            if compress:
+                archive.writestr(info, files[name], compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+            else:
+                archive.writestr(info, files[name], compress_type=zipfile.ZIP_STORED)
 
 
 def skill_zip(app: dict[str, bytes]) -> bytes:
@@ -197,7 +200,9 @@ def skill_zip(app: dict[str, bytes]) -> bytes:
     if not {"yeartrace/SKILL.md", "yeartrace/manifest.yaml"}.issubset(entries):
         raise ValueError("技能包缺少 SKILL.md 或 manifest.yaml")
     output = io.BytesIO()
-    make_zip(entries, output)
+    # A few KB of text. Storing these verbatim also avoids different byte streams
+    # from the zlib versions used by Windows and Linux CPython builders.
+    make_zip(entries, output, compress=False)
     return output.getvalue()
 
 

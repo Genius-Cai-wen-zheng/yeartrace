@@ -354,6 +354,7 @@ class BuildTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(archive)) as z:
             self.assertEqual(z.namelist(), ["yeartrace/SKILL.md", "yeartrace/manifest.yaml"])
             for path in z.namelist():
+                self.assertEqual(z.getinfo(path).compress_type, zipfile.ZIP_STORED)
                 self.assertEqual(z.read(path), entries[f"skills/{path}"])
         del entries["skills/yeartrace/manifest.yaml"]
         with self.assertRaisesRegex(ValueError, "manifest"):

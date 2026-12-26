@@ -91,15 +91,22 @@ function Save-YearTraceInstaller {
 }
 
 function Assert-YearTraceInstaller {
-    param([string] $Path, [string] $Expected)
+    param([string] $Path, [string] $Expected, [IO.FileStream] $File)
     $item = Get-Item -LiteralPath $Path -ErrorAction Stop
     if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $item.Length -lt 128 -or $item.Length -gt $maxSize -or $item.Extension -ne '.exe') {
         throw '需要本机普通 EXE 文件。'
     }
-    $actual = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+    # A minimal Windows PowerShell host may not load the optional Get-FileHash module.
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try {
+        $actual = [BitConverter]::ToString($hasher.ComputeHash($File)).Replace('-', '')
+    } finally {
+        $hasher.Dispose()
+    }
     if ($actual -ne $Expected) { throw 'SHA-256 与指定摘要不符，已停止。' }
-    $reader = New-Object IO.BinaryReader([IO.File]::OpenRead($item.FullName))
+    $File.Position = 0
+    $reader = [IO.BinaryReader]::new($File, [Text.Encoding]::UTF8, $true)
     try {
         if ($reader.ReadUInt16() -ne 0x5a4d) { throw '不是 Windows 可执行文件。' }
         $reader.BaseStream.Position = 60
@@ -145,7 +152,7 @@ try {
     }
     # Hold the file read-only across verification and launch. Do not permit replacement in between.
     $guard = [IO.File]::Open($installer, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    Assert-YearTraceInstaller -Path $installer -Expected $Sha256
+    Assert-YearTraceInstaller -Path $installer -Expected $Sha256 -File $guard
     Write-Output '年迹安装包 SHA-256 和 Windows x64 格式检查通过。'
     if ($VerifyOnly) { return }
     $options = @('--quiet')
@@ -153,7 +160,10 @@ try {
     if ($SkipSkill) { $options += '--skip-skill' }
     if ($SkipShortcuts) { $options += '--skip-shortcuts' }
     if ($Models) { $options += @('--models', $Models) }
-    $process = Start-Process -FilePath $installer -ArgumentList $options -Wait -PassThru
+    $start = [Diagnostics.ProcessStartInfo]::new($installer, ($options -join ' '))
+    $start.UseShellExecute = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $process.WaitForExit()
     if ($process.ExitCode -ne 0) {
         Write-Warning '安装存在需要处理的问题。请检查控制台提示、同名配置及设备策略。'
         exit $process.ExitCode

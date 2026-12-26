@@ -340,26 +340,31 @@ if errorlevel 1 pause
 """),
         "Diagnose.cmd": batch(f"{setup} diagnose %*\nexit /b %errorlevel%"),
         "Demo.cmd": batch(f"{python} -m yeartrace web --demo\nif errorlevel 1 pause"),
-        # CMD reads the entire block before executing it, so it need not reopen
-        # the removed script. Propagate the installer's 0/1/2 status after cleanup.
+        # EXIT /B searches for :EOF and reopens the current script on Windows.
+        # Unwind the batch context *before* deleting this script. The remaining
+        # command chain runs outside it and returns a status without closing a
+        # user's interactive cmd.exe. Only the empty GOTO's diagnostic is hidden.
         "Uninstall.cmd": batch(
             rf"""
 set "YT_REMOVE=%LOCALAPPDATA%\YearTrace-remove-%RANDOM%-%RANDOM%"
 {setup} prepare-remove "%YT_REMOVE%"
 if errorlevel 1 exit /b 1
-(
+(goto) 2>nul & (
 "%YT_REMOVE%\runtime\python.exe" -I -B -X utf8 "%YT_REMOVE%\installer.py" uninstall %*
 if errorlevel 2 (
     rmdir /s /q "%YT_REMOVE%"
-    exit /b 2
-)
-if errorlevel 1 (
+    "%SystemRoot%\System32\cmd.exe" /d /c exit 2
+) else if errorlevel 1 (
     rmdir /s /q "%YT_REMOVE%"
-    exit /b 1
+    "%SystemRoot%\System32\cmd.exe" /d /c exit 1
+) else (
+    rmdir /s /q "%YT_REMOVE%"
+    if exist "%YT_REMOVE%" (
+        "%SystemRoot%\System32\cmd.exe" /d /c exit 1
+    ) else (
+        "%SystemRoot%\System32\cmd.exe" /d /c exit 0
+    )
 )
-rmdir /s /q "%YT_REMOVE%"
-if exist "%YT_REMOVE%" exit /b 1
-exit /b 0
 )
 """,
             leave_install_dir=True,

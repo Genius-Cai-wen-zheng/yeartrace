@@ -121,4 +121,6 @@ python packaging/build_windows.py --offline
 
 输出位于 `dist/`。完整构建含 `YearTrace-Windows-x64.zip`、`YearTrace-Setup-x64.exe`、`YearTrace-Skill.zip`、`Install-YearTrace.ps1` 和记录这四个文件摘要的 `SHA256SUMS.txt`。使用 `--zip-only` 时仅构建两个 ZIP 和相应摘要清单。应用 ZIP 包含程序、选定文档、示例和固定依赖。技能 ZIP 生成一次，同一份字节用于独立发布和应用内安装。构建脚本只接收已核对摘要的合成聊天、文档、图片和音频，不分发私有项目研究笔记。请勿在分发目录放入私人材料。发布前检查摘要清单以及实际打包内容。
 
+技能 ZIP 固定文件顺序与时间戳，按原文存储，避免不同压缩库产生不同的技能摘要。应用 ZIP 与内嵌该 ZIP 的 EXE 会受构建机压缩库和工具链影响。核对文件时请使用对应构建的摘要，不要混用 CI 产物与本地重建包的校验清单。
+
 GitHub Actions 工作流的默认任务在 Windows 上运行单元测试和模拟数据集成测试，生成两种安装包，在临时用户目录验证 PowerShell 引导、直接安装、重复安装、修复、诊断、演示、MCP、快捷方式和卸载。Linux 任务额外限制进程地址空间为 256 MiB，检查 10,000 条合成聊天的索引、重复导入和检索。手动触发时可勾选 `models`，在安装包自带的 Windows 解释器里下载固定 CPU 模型并执行真实离线识别，或勾选 `sdk` 验证两代官方 MCP SDK。单独的 `browser.yml` 负责 Chromium 本地网页与模拟云服务确认流程。工作流配置与 Wine 模拟均不能代替真实 Windows 客户端、企业设备策略、中文输入法及普通用户实际体验验证。
