@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>年迹 · 安装与第一次回顾</title>
+<style>
+*{box-sizing:border-box}html{scroll-padding-top:24px;color-scheme:light}body{margin:0;color:#1d3533;background:#f4f7f6;font:16px/1.75 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif}header,main,footer{max-width:1096px;margin:auto;padding:0 34px}header,.row,nav,.brand{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px}header{margin-top:30px}nav{gap:24px;font-size:.92rem}a{color:#106b5c;text-underline-offset:4px}nav a{text-decoration:none}a:hover{text-decoration:underline}.brand{gap:10px;font-weight:700;font-size:22px;letter-spacing:2px}.brand small{font-weight:500;letter-spacing:1px;color:#54706e;font-size:14px}svg{width:38px;height:38px}h1,h2,h3{line-height:1.32;margin:0 0 13px}h1{font-size:clamp(30px,4.1vw,48px);letter-spacing:-1px}h2{font-size:24px}h3{font-size:18px}p{margin:6px 0 16px}small,.minor,figcaption{color:#4d6866;font-size:14px}small{display:block}strong{font-weight:650}.intro{padding:44px 0 6px;max-width:830px}.intro p{font-size:17px;color:#3c5856}.eyebrow{font-size:13px;letter-spacing:1px;color:#096d5b;font-weight:bold;margin-bottom:10px}section{padding:30px 32px;background:white;border:1px solid #dbe5e2;border-radius:18px;margin:18px 0}.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}.grid>div{min-width:0}.grid p{font-size:15px}.check{background:#f3f7f6;padding:18px;border-radius:12px;align-self:start}code{font:14px/1.6 Consolas,monospace;overflow-wrap:anywhere}.hash{color:#174f45;display:block;margin:5px 0 12px}.tag{display:inline-block;background:#e5f3ef;font-size:14px;font-weight:600;color:#0e6958;border-radius:8px;padding:4px 9px;margin-right:12px;vertical-align:4px}button,select,.choose{font:inherit;font-size:15px;color:#235851;padding:9px 14px;border:1px solid #c9d9d6;border-radius:9px;background:white;cursor:pointer;max-width:100%}button:hover,.choose:hover{background:#f0f7f4}.primary,button[aria-pressed=true],.choose{border-color:#0d6858;background:#0d6858;color:white}.primary:hover,button[aria-pressed=true]:hover,.choose:hover{background:#095549}button:focus-visible,select:focus-visible,a:focus-visible,.choose:focus-within,textarea:focus{outline:3px solid #d4840d;outline-offset:3px}.choose{display:inline-block;position:relative;cursor:pointer}.choose input{position:absolute;width:1px;height:1px;clip-path:inset(50%)}#result{margin-top:9px;font-weight:600}#result[data-ok=false]{color:#933320}#result[data-ok=true]{color:#07634b}details{border-top:1px solid #e3ece8;margin-top:15px;padding-top:13px}summary{font-weight:600;color:#156257;cursor:pointer}details p{margin:12px 0 0}figure{margin:14px 0 0}img{width:100%;display:block;border:1px solid #d9e5e1;border-radius:10px}figcaption{margin-top:10px}.tabs{display:flex;gap:8px;flex-wrap:wrap}.prompts{display:flex;flex-wrap:wrap;align-items:end;gap:12px}.prompts label{display:grid;gap:5px;font-size:14px;color:#3d5551;max-width:100%}.prompts label:first-child{flex:1 1 330px}select{width:100%;min-width:0;text-overflow:ellipsis}textarea{width:100%;display:block;min-height:240px;resize:vertical;background:#f4f8f7;border:1px solid #d7e2de;border-radius:10px;padding:16px 18px;color:#1c3633;font-family:inherit;font-size:15px;line-height:1.8;margin:15px 0 8px}ul,ol{margin:12px 0;padding-left:1.35em}li+li{margin-top:8px}#notice{color:#0a614f}footer{margin-top:22px;margin-bottom:40px;font-size:14px;color:#49635f}#data{background:#e5f2ed;border-color:#d1e6df}#data li{font-size:15px}.hint{font-size:14px;color:#714c1d;padding:12px 16px;background:#fbf6e9;border-radius:10px;margin-top:15px}.hint p{margin:0}#try h2{margin:0}#try .row{margin-bottom:14px}#try .minor{margin-bottom:12px}
+@media(max-width:760px){header,main,footer{padding:0 18px}.grid{grid-template-columns:1fr;gap:12px}.intro{padding-top:28px}section{padding:20px}h2{font-size:21px;line-height:1.55}.tag{vertical-align:2px}header{margin-top:18px}nav{gap:16px}.tabs{gap:6px}.tabs button{padding:7px 10px;font-size:14px}body{font-size:15px}.prompts label:first-child{min-width:0}header,nav{justify-content:flex-start}}
+@media(max-width:590px){picture{display:block;max-height:555px;overflow:auto;max-width:390px;margin:auto}.tag{margin-right:7px}.intro p{font-size:16px}.hash{font-size:12px}.tabs button{padding:6px 8px}}@media print{body{background:white}nav,button,.choose,figure[hidden]{display:none}section{break-inside:avoid;padding:8px}textarea{height:400px}header,main,footer{padding:0}}
+</style>
+</head>
+<body>
+<header id="top"><div class="brand"><svg aria-hidden="true" viewBox="0 0 40 40"><rect height="40" width="40" rx="11" fill="#106857"/><path d="M10 11v18h20m-14-6v-6m6 6V11m6 12v-7" fill="none" stroke="white" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="28" cy="10" r="2.4" fill="#edc579"/></svg>年迹 <small>YearTrace</small></div>
+<nav><a href="#install">安装校验</a><a href="#try">看演示</a><a href="#prompts">复制提示词</a><a href="#data">资料安全</a></nav></header>
+<main>
+<div class="intro"><div class="eyebrow">Windows x64 · 0.1.0 试用版 · 离线使用指南</div>
+<h1>这一年，我做了哪些工作？</h1>
+<p>从几组对话和交付文件开始，先看事实和证据，再决定写什么。第一次使用可以只看演示，不需要授权个人资料或配置大模型 API Key。</p></div>
+<section id="install"><div class="grid"><div><h2><span class="tag">01</span>核对安装包</h2>
+<p>适用于 Windows 10 / 11 x64。请先确认指南和安装包来自可信渠道，并与独立取得的摘要核对。此试用版尚无数字签名，校验一致只能说明文件与本页记录相符。</p>
+<p>校验后，双击 <code>YearTrace-Setup-x64.exe</code> 按当前用户安装。默认尝试配置 WorkBuddy 的 Skill 和 MCP。安装包自带运行环境，无须另外下载 Python 或 Node.js。</p>
+<p class="minor">只用 Codex、Claude Code 或 Kimi Code 时，先看<a href="#prompts" id="coding">第 2 段安装提示词</a>，可以跳过 WorkBuddy 配置。若系统或单位策略拦截安装，请交给管理员核验，保留安全设置。</p></div>
+<div class="check"><h3>在此电脑比对 SHA-256</h3><small>只选择下载的年迹 EXE。页面在浏览器内计算摘要，不上传、不运行、不留存所选文件。</small><code class="hash">{{DIGEST}}</code>
+<label class="choose">选择安装包核对<input id="pick" type="file" accept=".exe"></label>
+<div id="result" aria-live="polite" class="minor">还未选择文件</div>
+<details><summary>使用 PowerShell 手动核对</summary>
+<p class="minor">在下载目录运行下面的只读命令，将结果与可信摘要逐字核对。</p>
+<code>(Get-FileHash -Algorithm SHA256 -LiteralPath '.\YearTrace-Setup-x64.exe').Hash</code></details></div></div>
+</section>
+<section id="try"><div class="row"><h2><span class="tag">02</span>用演示库走一遍</h2><div class="tabs" role="group" aria-label="示例画面">{{TABS}}</div></div>
+<p>在开始菜单打开「年迹演示」，选择 2025 年。找到 6 月的上线日期冲突，再检查 7 月的内部试点。有试点证据，不代表已经正式上线。下图是合成示例，点击上方按钮切换画面。</p>
+{{IMAGES}}
+<details><summary>怎样整理自己的资料</summary><ol>
+<li>在正式入口「年迹 YearTrace」选择本人授权的明文导出、好记信派生索引静态副本或经核对的片段，再选工作文件夹、日期和排除项。</li>
+<li>去「任务中心」看已完成、失败、跳过和预计时间。可暂停、继续和重试。尚无速度样本时没有可靠的剩余时间估计。</li>
+<li>先用「会话筛选」锁定重点群。按需要授权目录，再单独授权某几个会话，优先看项目和主管私聊。审核证据后确认事项，最后导出 JSON，或仅把已确认事实交给助手。</li>
+</ol></details>
+</section>
+<section id="prompts"><h2><span class="tag">03</span>每次给助手一个任务</h2>
+<p>安装用第 1 或第 2 段，已有年迹从第 3 段开始。第 4 段用于其他客户端。核对连接后依次使用第 5 至第 9 段，后续材料等你确认时间轴再生成。客户端需有本机工具权限，部分步骤仍需你手动批准。</p>
+<div class="prompts"><label>选择步骤<select id="step">{{STEPS}}</select></label><label>资料年份<select id="year"></select></label><button type="button" class="primary" id="copy">复制本段提示词</button></div>
+<textarea id="message" aria-label="本段提示词" readonly spellcheck="false">{{FALLBACK}}</textarea>
+<div class="row minor"><span id="notice" aria-live="polite">粘贴前先检查内容和年份</span><button id="next" type="button">下一段</button></div>
+<div class="hint">保持客户端的信任和资料授权由本人操作。不要把年迹网页地址、资料库、密钥或原始聊天记录贴入对话。不同客户端会话共用同一个资料库的授权和额度。</div>
+</section>
+<section id="data"><h2>资料与费用由你控制</h2>
+<ul><li>本机 SQLite 索引默认未加密，建议使用系统磁盘加密和个人账户。可见窗口摘录只读部分可见文字，无法保证历史消息齐全，原始加密数据库和迁移备份不在导入范围内。</li>
+<li>本机检索可以离线完成。识别组件按需另行下载。云端语音或图片识别须单独授权，费用以服务商账单为准。年迹试用包没有付费计划，也不会扣订阅费。</li>
+<li>Agent 可能把授权片段交给云端模型。先预览范围，限定数量和时间。完成后在「授权与隐私」撤销。撤销不能收回已发送的内容。</li></ul>
+</section></main>
+<footer class="row"><span>年迹 0.1.0 · 源码版本 {{COMMIT}} · 本页无外部资源</span><a href="#top">回到顶部 ↑</a></footer>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const pin='{{DIGEST}}', bytes={{SIZE}}, sections={{SECTIONS}};
+let check=0;
+el('pick').onchange=async e=>{
+ const f=e.currentTarget.files[0], token=++check;
+ e.currentTarget.value='';
+ const r=el('result');
+ const status=(text,ok)=>{if(token===check){r.textContent=text;r.dataset.ok=String(ok);}};
+ if(!f)return status('还未选择文件','');
+ if(!/\.exe$/i.test(f.name)||f.size!==bytes)return status('文件类型或大小不匹配。请勿安装，核对版本和来源。',false);
+ try{
+   status('正在读取本机文件…','');
+   const hash=await crypto.subtle.digest('SHA-256', await f.arrayBuffer());
+   const actual=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
+   if(actual===pin)status('摘要一致。请再核对独立取得的可信摘要。',true);
+   else status('摘要不匹配。请勿安装，重新核对来源。',false);
+ }catch{status('浏览器无法计算摘要。请用下方 PowerShell 命令核对。',false);}
+};
+document.querySelectorAll('[data-screen]').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('[data-screen]').forEach(t=>{
+  t.setAttribute('aria-pressed',String(t===b));
+  el('s'+t.dataset.screen).hidden=t!==b;
+ });
+});
+for(let y=Math.max(2026,new Date().getFullYear());y>=2005;y--)el('year').add(new Option(y+(y===2025?'（演示）':''),y,false,y===2025));
+function refresh(){
+ const i=el('step').selectedIndex;
+ el('message').value=sections[i][2].replace(/2025 年/g,el('year').value+' 年');
+ el('notice').textContent=i===8?'确认时间轴后才使用本段':'粘贴前先检查内容和年份';
+ el('next').textContent=i===8?'回到第一段':i===0?'已安装，去连接工作区':i===2?'已连接，去准备数据':'下一段';
+}
+el('coding').onclick=()=>{el('step').value='2';refresh();};
+el('step').onchange=el('year').onchange=refresh;
+el('next').onclick=()=>{
+ const i=el('step').selectedIndex;
+ el('step').selectedIndex=i===0?2:i===2?4:(i+1)%9;
+ refresh();
+};
+el('copy').onclick=async()=>{
+ const field=el('message');field.focus();field.select();
+ try{await navigator.clipboard.writeText(field.value);el('notice').textContent='已复制本段。请核对后再发送。';}
+ catch{el('notice').textContent='已选中本段，请按 Ctrl+C 复制。';}
+};
+refresh();
+</script>
+</body></html>

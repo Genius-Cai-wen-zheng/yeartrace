@@ -1,0 +1,81 @@
+name: Verify and attach a private Windows draft
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: Numeric ID of an existing private prerelease draft targeting this exact SHA
+        type: string
+        required: true
+      build_run:
+        description: Successful full windows.yml run ID with models and SDK tests
+        type: string
+        required: true
+      browser_run:
+        description: Successful browser.yml run ID from the same commit
+        type: string
+        required: true
+
+permissions: {}
+concurrency:
+  group: yeartrace-private-draft-${{ inputs.release_id }}
+  cancel-in-progress: false
+
+env:
+  YT_DRAFT: ${{ inputs.release_id }}
+  YT_NATIVE: ${{ inputs.build_run }}
+  YT_BROWSER: ${{ inputs.browser_run }}
+
+jobs:
+  verify:
+    if: github.event.repository.private && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      verified_attempt: ${{ github.run_attempt }}
+      bundle: ${{ steps.audited.outputs.artifact-id }}
+      digest: ${{ steps.audited.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Record the runner tools
+        run: gh --version && python3 --version
+      - name: Verify the exact Windows run, browser run, digest, and offline guide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I packaging/draft.py verify
+      - name: Pass only the reviewed files to the attachment job
+        id: audited
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: YearTrace-Verified-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/yeartrace-release/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  attach:
+    needs: verify
+    if: github.event.repository.private && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Attach missing files to the existing draft without replacing or publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YT_VERIFIED_ATTEMPT: ${{ needs.verify.outputs.verified_attempt }}
+          YT_BUNDLE: ${{ needs.verify.outputs.bundle }}
+          YT_DIGEST: ${{ needs.verify.outputs.digest }}
+        run: python3 -I packaging/draft.py attach
