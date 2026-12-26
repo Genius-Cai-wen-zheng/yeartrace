@@ -77,6 +77,7 @@ class MCPTests(unittest.TestCase):
             [
                 "yeartrace_status",
                 "yeartrace_open",
+                "yeartrace_conversations",
                 "yeartrace_search",
                 "yeartrace_propose",
                 "yeartrace_confirmed",
@@ -104,7 +105,7 @@ class MCPTests(unittest.TestCase):
             self.assertIsNone(handle(INITIALIZED))
             listing = handle(rpc("tools/list", 0))
             self.assertEqual(0, listing["id"])
-            self.assertEqual(5, len(listing["result"]["tools"]))
+            self.assertEqual(6, len(listing["result"]["tools"]))
             self.assertNotIn("ttlMs", listing["result"])
             self.assertIn("error", handle(initialize(version)))
             batch = handle([rpc("ping", 3), INITIALIZED, rpc("ping", 4)])

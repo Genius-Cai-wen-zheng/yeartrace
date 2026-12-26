@@ -8,6 +8,8 @@ the current Windows profile can decrypt it.
 from __future__ import annotations
 
 import ctypes as ct
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -140,16 +142,36 @@ def save(home: Path, provider: str, credentials: dict) -> None:
                 pass  # The temporary file contains ciphertext only.
 
 
-def load(home: Path, provider: str) -> dict:
-    """Return credentials only if the current Windows profile can unprotect them."""
+def _encrypted(home: Path, provider: str) -> bytes:
+    """A single bounded read, shared by revision checks and unsealing."""
     try:
         path = _path(home, provider)
         if not _check_file(path, directory=False):
             raise ValueError("未保存此服务的凭据。")
         with path.open("rb") as stream:
             encrypted = stream.read(_MAX_FILE + 1)
-        if not len(_HEADER) < len(encrypted) <= _MAX_FILE or not encrypted.startswith(_HEADER):
-            raise ValueError("凭据文件格式无效。")
+    except OSError:
+        raise ValueError("无法读取凭据。请在本机重新配置。") from None
+    if not len(_HEADER) < len(encrypted) <= _MAX_FILE or not encrypted.startswith(_HEADER):
+        raise ValueError("凭据文件格式无效。")
+    return encrypted
+
+
+def revision(home: Path, provider: str) -> str:
+    """Bind consent to the opaque DPAPI ciphertext, never a hash of a secret."""
+    return hashlib.sha256(_encrypted(home, provider)).hexdigest()
+
+
+def load(home: Path, provider: str, *, expected_revision: str | None = None) -> dict:
+    """Check the very bytes being decrypted, so a concurrent swap cannot change the payer."""
+    encrypted = _encrypted(home, provider)
+    if expected_revision is not None and (
+        not isinstance(expected_revision, str)
+        or not expected_revision.isascii()
+        or not hmac.compare_digest(hashlib.sha256(encrypted).hexdigest(), expected_revision)
+    ):
+        raise ValueError("凭据已更改，请重新确认上传范围和费用。")
+    try:
         raw = _crypt(bytearray(encrypted[len(_HEADER) :]), provider, decrypt=True)
         try:
             record = json.loads(raw)

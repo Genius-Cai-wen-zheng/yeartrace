@@ -35,11 +35,11 @@
 | id | platformMessageId、msg_id、消息ID、localId | 原平台 ID 优先，缺失时按记录位置定位。没有 ID 的文件重排后需重新核对 |
 | sender、recipient | senderDisplayName、accountName、发送者、接收者、receiver | 未知字段保持缺失。群聊接收对象为群，不代表每位成员已读 |
 | type、text | 类型、消息类型、content、内容、消息内容 | 支持 ChatLab 数值类型和中文类型。转发对象可保留为结构化文本，无法展开未提供的原始记录 |
-| reply_to、quote、forwarded | replyToMessageId、引用内容、转发记录 | 引用匹配限于同一来源和会话。转发发言不能归为当前发送者完成的工作 |
+| reply_to、quote、forwarded | replyToMessageId、引用内容、转发记录 | 引用匹配要求来自同一文件、会话名和会话 ID（若提供）。转发发言不能归为当前发送者完成的工作 |
 | attachment、sha256 | filename、fileName、附件、文件名、附件SHA256 | 路径只取末级文件名，不根据消息下载。导出自报摘要仍应对照原件，不验证来源真实性 |
 | project | 项目 | 导入时指定的项目标签优先，用于缩小检索范围 |
 
-识别 [ChatLab v0.0.2 标准](https://github.com/ChatLab/ChatLab/blob/b61ea50aeafb384f4b45f3f93d262c55642504c8/docs/cn/standard/chatlab-format.md)的 header、member、message 和 JSON 元信息。member 行不单独建完整通讯录，主要利用消息内的 accountName、groupNickname、sender 等字段。WeFlow / EchoTrace 兼容限定为已有的 session + messages 结构，依据[字段说明](https://github.com/ChatLab/ChatLab/blob/b61ea50aeafb384f4b45f3f93d262c55642504c8/packages/parser/src/formats/weflow.ts)和[另一格式的声明](https://github.com/ChatLab/ChatLab/blob/b61ea50aeafb384f4b45f3f93d262c55642504c8/packages/parser/src/formats/ycccccccy-echotrace.ts)独立实现，未复制其解析器。没有做真实用户导出集的兼容性认证。
+识别 [ChatLab v0.0.2 标准](https://github.com/ChatLab/ChatLab/blob/b61ea50aeafb384f4b45f3f93d262c55642504c8/docs/cn/standard/chatlab-format.md)的 header、member、message 和 JSON 元信息。优先使用消息发生时的群昵称或账号名称。若消息仅有发送者 ID，可从 JSON members 或同会话前置的 JSONL member 数据中查找显示名，在证据中保留待核对提示。仅在内存中处理最多一万个成员映射，姓名或编号超过 128 字、冲突或后置的条目不会用于补名。未发言成员、头像和角色不入库。方向字段与导出者身份矛盾时标出冲突。不同文件中的同内容、同身份、同时间记录会提示疑似重复导出，仍保留来源。WeFlow / EchoTrace 兼容限定为已有的 session + messages 结构，依据[字段说明](https://github.com/ChatLab/ChatLab/blob/b61ea50aeafb384f4b45f3f93d262c55642504c8/packages/parser/src/formats/weflow.ts)和[另一格式的声明](https://github.com/ChatLab/ChatLab/blob/b61ea50aeafb384f4b45f3f93d262c55642504c8/packages/parser/src/formats/ycccccccy-echotrace.ts)独立实现，未复制其解析器。没有做真实用户导出集的兼容性认证。
 
 ## 公开项目筛选
 

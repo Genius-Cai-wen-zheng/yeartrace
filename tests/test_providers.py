@@ -58,6 +58,7 @@ class ProviderTests(unittest.TestCase):
         options = {
             "expected_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "credentials": self.keys(provider),
+            "before_submit": lambda quote: True,
         }
         return providers.recognize(path, kind, provider, **(options | overrides))
 
@@ -77,6 +78,9 @@ class ProviderTests(unittest.TestCase):
         with patch.object(providers, "_post") as post:
             for values in (
                 {"expected_sha256": None},
+                {"before_submit": None},
+                {"before_submit": lambda quote: False},
+                {"before_submit": lambda quote: 1},
                 {"expected_sha256": "0" * 64},
                 {"credentials": {}},
                 {"credentials": {"secret_id": "user\nInjected", "secret_key": "x"}},

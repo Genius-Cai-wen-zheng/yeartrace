@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from yeartrace import bridge, db, demo, jobs, mcp, review, vault, web
+from yeartrace import bridge, db, demo, jobs, mcp, review, triage, vault, web
 
 
 def _sample(day=1, **changes):
@@ -90,6 +90,129 @@ class DisclosureTests(LocalLibrary):
             self.search()
         with db.connect(self.home) as c:
             self.assertEqual(0, c.execute("SELECT sum(seen) FROM grants").fetchone()[0])
+
+    def test_expiry_while_saving_a_proposal_rolls_back_fact_and_evidence(self):
+        with patch.object(bridge, "now", return_value=100):
+            self.grant(minutes=1)
+            self.search(month=3, day=1)
+        with patch.object(bridge, "now", side_effect=[159, 160]), self.assertRaises(ValueError):
+            bridge.propose(self.home, date="2025-03-01", title="过期写入", evidence=[1])
+        with db.connect(self.home) as c:
+            self.assertEqual(0, c.execute("SELECT count(*) FROM facts").fetchone()[0])
+            self.assertEqual(0, c.execute("SELECT count(*) FROM proofs").fetchone()[0])
+
+    def test_ambiguous_chat_label_cannot_authorize_another_conversation(self):
+        name = "同名工作组"
+        with db.connect(self.home) as c:
+            for day, ident, mode, source in (
+                (3, "G1", "group", "甲.jsonl"),
+                (4, "G2", "group", "甲.jsonl"),
+                (5, "G1", "group", "乙.jsonl"),
+                (6, "G1", "private", "甲.jsonl"),
+            ):
+                db.save_evidence(
+                    c,
+                    _sample(
+                        day,
+                        chat=name,
+                        source=source,
+                        meta=db.dump({"mode": mode, "chat_id": ident}),
+                        body=f"组内片段{day}",
+                    ),
+                )
+        self.grant(channels=["C3"])
+        self.assertEqual([3], [r["id"] for r in self.search()["results"]])
+        with self.assertRaises(ValueError):
+            self.grant(chat=name, kind="chat")
+        with db.connect(self.home) as c, self.assertRaises(ValueError):
+            bridge.preview(c, {"scope": "evidence", "year": 2025, "kind": "chat", "chat": name})
+        self.assertEqual([3], [r["id"] for r in self.search()["results"]])
+
+    def test_only_directory_codes_may_select_a_chat_in_a_given_year(self):
+        # Evidence 1, 2 and 3 belong to one conversation. Earlier/later messages
+        # are not extra selectable channels even when only one month is visible.
+        with db.connect(self.home) as c:
+            db.save_evidence(c, _sample(3, stamp="2025-04-01 09:30:00", body="四月材料"))
+            db.save_evidence(c, _sample(4, stamp="2024-12-31 23:59:59", body="上年材料"))
+            yearly = triage.local_page(c, {"year": 2025})
+            self.assertEqual(["C1"], [x["code"] for x in yearly["results"]])
+        self.grant(scope="catalog", month=4)
+        directory = bridge.conversations(self.home, year=2025)
+        self.assertEqual(["C1"], [x["code"] for x in directory["results"]])
+        for wrong in ("C2", "C3", "C4"):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                self.grant(channels=[wrong])
+            with self.subTest(wrong=wrong), db.connect(self.home) as c, self.assertRaises(ValueError):
+                bridge.preview(c, {"scope": "evidence", "year": 2025, "channels": ["C1", wrong]})
+        self.grant(channels=["C1"], month=4)
+        self.assertEqual([3], [r["id"] for r in self.search(conversation="C1")["results"]])
+
+    def test_project_limited_proposal_cannot_target_an_unselected_project(self):
+        self.grant(project="海棠计划")
+        self.search(month=3, day=1)
+        draft = {"date": "2025-03-01", "title": "例会结论", "evidence": [1]}
+        with self.assertRaises(ValueError):
+            bridge.propose(self.home, project="其他客户", **draft)
+        bridge.propose(self.home, project="海棠计划", **draft)
+        with db.connect(self.home) as c:
+            self.assertEqual(["海棠计划"], [row[0] for row in c.execute("SELECT project FROM facts")])
+
+    def test_proposal_project_validation_uses_the_visible_label_only(self):
+        hidden = "海棠计划"
+        self.grant(project=hidden, mask=[hidden])
+        label = self.search(month=3, day=1)["results"][0]["project"]
+        self.assertEqual("[已隐藏]", label)
+        draft = {"title": "项目例会", "date": "2025-03-01", "evidence": [1]}
+        for guess in ("其他计划", hidden):
+            with self.subTest(guess=guess), self.assertRaises(ValueError):
+                bridge.propose(self.home, project=guess, **draft)
+        saved = bridge.propose(self.home, project=label, **draft)
+        self.assertNotIn(hidden, str(saved))
+        with db.connect(self.home) as c:
+            self.assertEqual([hidden], [row[0] for row in c.execute("SELECT project FROM facts")])
+
+    def test_mcp_batch_rechecks_each_write_against_selected_year_and_seen_proofs(self):
+        with db.connect(self.home) as c:
+            db.save_evidence(c, _sample(3, stamp="2024-12-31 23:59:59", body="上年私人事项"))
+        self.grant(channels=["C1"], month=3, budget=1)
+        session = mcp.Session(self.home)
+
+        def rpc(ix, name, **args):
+            return {
+                "jsonrpc": "2.0",
+                "method": "tools/call",
+                "id": ix,
+                "params": {"name": "yeartrace_" + name, "arguments": args},
+            }
+
+        session.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 0,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-03-26"},
+            }
+        )
+        session.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        batch = [
+            rpc(1, "search", year=2025, month=3, day=1),
+            rpc(2, "propose", date="2025-03-01", title="月内候选", evidence=[1]),
+            rpc(3, "propose", date="2025-03-01", title="未返回", evidence=[1, 2]),
+            rpc(4, "propose", date="2024-12-31", title="上年日期", evidence=[1]),
+            rpc(5, "propose", date="2025-03-01", title="上年证明", evidence=[1, 3]),
+            rpc(6, "propose", date="2025-04-01", title="四月候选", evidence=[1]),
+            rpc(7, "search", year=2024, conversation="C3"),
+        ]
+        replies = session.handle(batch)
+        self.assertEqual(
+            [False, False, True, True, True, True, True], [x["result"]["isError"] for x in replies]
+        )
+        self.assertNotIn("上年私人事项", str(replies))
+        with db.connect(self.home) as c:
+            self.assertEqual(["月内候选"], [row[0] for row in c.execute("SELECT title FROM facts")])
+            self.assertEqual([1], [row[0] for row in c.execute("SELECT evidence FROM proofs")])
+            bridge.revoke(c)
+        self.assertTrue(all(x["result"]["isError"] for x in session.handle(batch)))
 
     def test_links_only_refer_to_already_returned_in_scope_items(self):
         # A chat attachment is related to two local copies. Neither is initially disclosed.

@@ -13,6 +13,6 @@ yeartrace = "yeartrace.__main__:main"
 [tool.setuptools.packages.find]
 include = ["yeartrace*"]
 [tool.setuptools.package-data]
-yeartrace = ["static/*"]
+yeartrace = ["static/*", "visible.ps1"]
 [tool.ruff]
 line-length = 104

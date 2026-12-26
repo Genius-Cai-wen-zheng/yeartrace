@@ -135,6 +135,8 @@ jobs:
           & .\dist\extracted\app\runtime\python.exe -I -B -X utf8 -m yeartrace.media.check --json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & .\dist\extracted\app\runtime\python.exe -I -B -X utf8 tests/test_media_real.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\dist\extracted\app\runtime\python.exe -I -B -X utf8 tests/test_media_pipeline.py -v
 
   mcp-sdk:
     name: MCP SDK ${{ matrix.sdk }} (opt-in)

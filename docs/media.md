@@ -4,9 +4,9 @@
 
 ## 办公电脑快速开始
 
-1. 在本地网页选择需要的语音、图片组件。普通 Windows x64 电脑先用自动选择或「中文语音与中英文图片」。可在基础安装后单独补装。网络不便时用下一节的离线助手。
+1. 在本地网页「语音与图片」的「离线组件」里安装所需的「中文语音」「中文 OCR」。普通 Windows x64 电脑也可在安装时选 `--models auto`。网络不便时用下一节的离线助手。
 2. 在工作目录中选定经授权的语音、图片所在文件夹，先建立文件索引。只有消息里的附件文件名或一条“语音”占位记录，无法还原原件。请用受支持的导出或另存方式把原件保存到授权目录。
-3. 新建本地语音或图片识别任务。先选一个项目、一个月和少量文件，普通电脑使用 CPU 自动档，其他程序响应慢时选择轻量档。可在任务列表检查处理数、错误和跳过原因，暂停后继续。
+3. 新建本地语音或图片识别任务。先选一个项目、一个月和少量文件，普通电脑使用 CPU 自动档，其他程序响应慢时选择「低资源」轻量档。可在任务列表检查处理数、错误和跳过原因，暂停后继续。
 4. 抽查姓名、金额、日期和否定词。转写或 OCR 都可能误读，先回到原件核对，再在时间轴确认事实。多帧、截短或识别失败的项目需要单独检查。
 
 安装版在 `%LOCALAPPDATA%\YearTrace`。也可以退出网页服务，在命令提示符执行以下命令。源码环境把 `YearTrace.cmd` 换为 `python -m yeartrace`。下例年份请按实际范围调整。
@@ -35,6 +35,19 @@ YearTrace.cmd jobs
 下载量按 Windows CPython 3.14 x64、十进制 MB 计算。已缓存的同一文件会复用。标准组合在本次解压试验中约 196 MiB，另需下载缓存和临时解压空间，建议预留 500 MB 以上。CUDA 另需显卡驱动和更多空间。`models status` 报告硬件和文件校验状态，不能保证本机的指令集、显卡、驱动及运行库均可用。
 
 可选的第二种 CPU 识别引擎适合对比少量听不清的录音。先安装 `whisper`，再对小批量语音执行 `YearTrace.cmd recognize --kind asr --device whisper --year 2026 --repeat --limit 3`。此模型仅执行本地语音识别，未接入任何语言模型 API。CUDA 路径需主动安装并选择，仅在程序日志能确认使用 CUDA 时才接受结果。没有实机验证的 GPU 请先用一条合成样本检查，失败可改用 CPU。
+
+## 双击检查识别组件
+
+安装模型后，可在文件资源管理器地址栏打开 `%LOCALAPPDATA%\YearTrace\app\models`，双击 `Check-Models.cmd`。它只核对已装组件和安装包自带的合成音频、图片。不会打开工作数据库、使用云端凭据、读取授权目录、联网下载或上传，也不要求已有索引。建议在没有其他识别任务运行时检查，避免内存竞争。
+
+结果按组件显示通过、跳过或未通过及本次耗时。音频解码器检查 SILK 长度，语音和图片引擎检查合成样本里有无“工作”两字，未验证整句准确度。未安装或校验失败的项目不会启动。至少一项实际运行成功且已运行项目都通过时，默认自检返回成功。需要核查特定组件时，用下列形式指定，缺失也会报告失败。
+
+```bat
+cd /d "%LOCALAPPDATA%\YearTrace"
+app\runtime\python.exe -I -B -X utf8 -m yeartrace.media.check --component asr --json
+```
+
+可选 `audio`、`asr`、`ocr`、`whisper`、`cuda`。源码仓库内可直接使用 `python -m yeartrace.media.check`。自检使用[三个固定样本](../tests/test_media_fixtures/README.md)，若样本变更请从可信安装包修复。
 
 ## 离线助手
 
@@ -100,9 +113,17 @@ python models/offline.py install --target windows-cp314 --component all --cache-
 
 ## 验证范围
 
-已在 Linux x64 CPython 3.12 及 Wine 10 中的 Windows x64 CPython 3.14.11 运行原生 CPU 推理，含中文 OCR 两档、合成 WAV、微信风格 SILK、Whisper CPU、离线预下载与安装。用例见[合成材料说明](../tests/test_media_fixtures/README.md)。Tesseract 和 Vosk 在这组样本上识别出“工作报告”，Whisper 量化小模型出现过“年度”误字，另一个 Vosk 样本将“今天”听成“明天”。样本少且环境安静，不能作为识别率或速度承诺。
+**Windows Server 2025 原生 CPU 测试已通过。** [GitHub Actions 首轮识别任务](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51924790292/job/160540181911)使用 Windows x64、CPython 3.14，下载安装 `all` 和 `whisper` 后，在源码环境中通过了 7 项测试。覆盖 Tesseract 轻量与标准档、Vosk 识别 WAV 与微信风格 SILK、SILK 时长和费用离线预检、工作进程退出后的文件校验、Whisper CPU 识别。测试使用合成文件，未调用付费服务。此结果仅对应该次识别任务，安装器和其他工作流任务单独验收。
 
-安装完整性、低内存分支、缺失驱动、超时、损坏文件、截短和云端费用按模拟场景测试。仍需在真实 Windows 客户机验证 Windows 安全软件、中文长路径、不同运行库、低端 CPU 和 8 GB 以下内存、NVIDIA CUDA 实际加速、真实导出的语音和复杂办公截图。Wine 结果无法覆盖这些情况。
+已在 Linux x64 CPython 3.12 及 Wine 10 中的 Windows x64 CPython 3.12.10、3.13.17、3.14.11 运行原生 CPU 推理，含中文 OCR 两档、合成 WAV、微信风格 SILK、Whisper CPU、离线预下载与安装。用例见[合成材料说明](../tests/test_media_fixtures/README.md)。Tesseract 和 Vosk 在这组样本上识别出“工作报告”，Whisper 量化小模型出现过“年度”误字，另一个 Vosk 样本将“今天”听成“明天”。样本少且环境安静，不能作为识别率或速度承诺。
+
+实际验证还覆盖了 Wine 中的 Windows 安装版双击自检、含中文和空格的模型目录，以及两种环境中的任务入队、重复文件去重、缓存命中和本地报价停在待确认状态。
+
+源码中的 `tests/test_media_pipeline.py` 在临时资料库导入合成的 WAV、同内容副本、SILK 和 PNG。三次原生识别完成后，本地按“工作报告”可检索四份文件。识别前已授权给 MCP 的记录随内容更新从四条降至一条、再降至零条，重新授权后才能检索到新增文字。重复执行时直接命中三条缓存。测试只把模型查找位置指向已安装的目录，不下载模型、不加载凭据、不使用个人资料。
+
+Linux 单独限制至 1 个逻辑处理器、每进程 768 MiB 虚拟地址空间时，自动采用轻量档。此次约 1.92 秒合成短语音在 Vosk 下耗时约 2.1 秒，Whisper CPU 约 4.2 秒，1080 × 180 的合成图片约 0.7 秒。时间包括引擎启动与文件校验。把上限降至 512 MiB 时，个别 WAV 和 Whisper 样本被跳过，OCR 和 SILK 样本仍可继续。这个实验限制了单进程虚拟地址空间，不能直接换算为 Windows 工作集、系统物理内存需求或真实资料吞吐量。
+
+低内存分支、缺失驱动、超时、损坏文件、截短和云端费用另有模拟测试。仍需在 Windows 10/11 办公电脑验证安全软件、中文长路径、不同运行库、低端 CPU 和 8 GB 以下内存、NVIDIA CUDA 实际加速、真实导出的语音和复杂办公截图。Windows Server 测试和 Wine 结果都无法覆盖这些情况。
 
 本地回归先安装 `all` 和可选 `whisper`，给测试指定模型目录。未指定目录时，原生测试自动跳过，测试套件自身不下载模型。
 

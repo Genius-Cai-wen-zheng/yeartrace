@@ -72,6 +72,20 @@ class VaultTests(unittest.TestCase):
         vault.remove(self.home, "example")
         self.assertFalse(vault.exists(self.home, "example"))
 
+    def test_ciphertext_revision_does_not_decrypt_or_unseal_new_credentials(self):
+        with patch.object(vault, "_crypt", side_effect=[b"cipher-1", b"cipher-2"]) as protect:
+            vault.save(self.home, "example", self.credentials)
+            first = vault.revision(self.home, "example")
+            self.assertRegex(first, r"^[0-9a-f]{64}$")
+            vault.save(self.home, "example", self.credentials)
+            self.assertNotEqual(first, vault.revision(self.home, "example"))
+            with self.assertRaises(ValueError):
+                vault.load(self.home, "example", expected_revision=first)
+            self.assertEqual(protect.call_count, 2)
+        vault.remove(self.home, "example")
+        with self.assertRaises(ValueError):
+            vault.revision(self.home, "example")
+
     def test_bad_format_and_swapped_provider_rejected(self):
         with patch.object(vault, "_crypt", return_value=b"dummy"):
             vault.save(self.home, "example", self.credentials)

@@ -38,9 +38,12 @@
 | --- | --- | --- |
 | `yeartrace_status` | 无参数 | 仅 `authorized`、`year`、`scope`、`expires_at`、`demo`，不会返回网页令牌、完整权限规则或路径 |
 | `yeartrace_open` | 无参数，仅在用户要求时使用 | 固定命令请求本机网页，15 秒内限制重复启动。打开与否以本人浏览器为准，不授予资料权限 |
-| `yeartrace_search` | 必填 `year`，可选 `month`、`day`、`kind`、`project`、`person`、`query`、`limit`、`offset` | 证据授权允许 chat/file 或省略类型。已确认授权需显式使用 fact。按日查询还须指定月份。返回 `results`、`total`、`offset`、`remaining` 和资料警示。证据的 `links` 至多指向 8 条本次授权内已返回的证据，只含 `id` 与 `reasons`，关联本身不能证明交付 |
+| `yeartrace_conversations` | 必填 `year`，可选 `kind`（`group`、`private`、`unknown` 或全部）、`limit`、`offset` | 仅会话目录授权 `catalog`。返回 `total`、`remaining`、`offset` 和目录快照。每行有 `code`、`kind`、`messages`、`months`、`warnings`、`attachment_mentions`、`signals`。默认不含会话名 `name` 与末条脱敏短摘录 `sample`（最多 80 字）。仅用于推荐优先复核的 C 编号，不可查聊天证据或写事项 |
+| `yeartrace_search` | 必填 `year`，可选 `month`、`day`、`kind`、`project`、`person`、`query`、`conversation`、`limit`、`offset` | 证据授权允许 chat/file 或省略类型。已确认授权需显式使用 fact。按日查询还须指定月份。返回 `results`、`total`、`offset`、`remaining` 和资料警示。证据的 `links` 至多指向 8 条本次授权内已返回的证据，只含 `id` 与 `reasons`，关联本身不能证明交付 |
 | `yeartrace_propose` | 必填 `date`、`title` 和 `evidence`。可填 `category`、`project`、`people`、`detail`、`outcome`、`uncertainty` | 仅证据授权。1 至 20 个已在本次授权内检索的不同证据 ID。只能生成待确认、推测、冲突。完全重复提交会返回 `duplicate`。不能确认、排除、合并或改写已有事项 |
 | `yeartrace_confirmed` | 必填 `year`，可选 `project`、`limit`、`offset` | 仅已确认事项授权。输出所选范围内的已确认事项与证据编号，不能凭编号读取原件 |
+
+一次只有一种授权。目录 `catalog` 可先以 `limit=1` 获取范围内总数和第一条，再优先按工作群、主管或本人指定的私聊分页筛选。用户在本机核对后，建议每次仅选 1 至 5 个 C 编号切到证据 `evidence`。只有此时选中的编号才能作为 `yeartrace_search` 的 `conversation` 值，例如 `"C123"`。授权中未选择编号时省略此参数。已明确所需资料者可直接授予证据范围或已确认事项 `confirmed`，不必先给目录权限。
 
 资料条数预算按本次授权下不同记录计算。重复检索同一条可能因关键词显示不同片段，不能用条数预算代替内容范围选择。重新识别或修改使旧授权失效时，不会返还已消费的条数。
 
@@ -59,6 +62,7 @@
 python -m unittest discover -s tests -p "test_mcp.py" -v
 python -m unittest discover -s tests -p "test_vault.py" -v
 python -m unittest discover -s tests -p "test_boundary.py" -v
+python -m unittest discover -s tests -p "test_workbuddy_privacy.py" -v
 foreach ($v in '1.30.0','2.4.1') {
     python -m venv ".venv-mcp-$v"
     $py = ".\.venv-mcp-$v\Scripts\python.exe"
@@ -95,9 +99,11 @@ Linux 主机首次安装浏览器可能需要加 `--with-deps` 获取系统依�
 
 ### 安装与已有授权的边界
 
-安装器将同一份 `SKILL.md` 与 `manifest.yaml` 复制到用户技能目录，并另制备用 ZIP。安装器自检在独立临时库中完成，只调用 MCP 状态和发现接口。诊断还会对正式资料库执行本机 `doctor`，输出版本、索引状态与硬件信息。安装和诊断的控制台可能显示账号路径，`--quiet` 只关闭交互提示。即使回复中不复述路径，若由 Agent 执行，工具输出也可能已经提供给模型。敏感环境建议由本人在本机执行。
+构建脚本把 `SKILL.md` 与 `manifest.yaml` 制成独立的 `YearTrace-Skill.zip`，同一份压缩包随程序安装。安装器默认也将这两个静态文件复制到用户技能目录。安装自检把 `YEARTRACE_HOME` 临时指向独立库，检查运行环境、索引和 MCP 连接，仅执行协议初始化、工具发现和授权状态查询。诊断还会对正式资料库执行本机 `doctor`，输出版本、索引状态与硬件信息。安装和诊断的控制台可能显示账号路径，`--quiet` 只关闭交互提示。即使回复中不复述路径，若由 Agent 执行，工具输出也可能已经提供给模型。敏感环境建议由本人在本机执行。
 
 安装不会给新资料库自动授权。已有授权保存在该资料库中，受有效期、条数和记录版本限制。更换 WorkBuddy 账号、启动新 MCP 进程、重新安装或保留数据卸载，不会由此自动隔离旧授权。状态工具没有客户端身份字段。新任务如遇有效旧授权，Skill 要求先核对这次用途和范围。该要求依赖模型遵循，不能代替撤销或 Windows 账号隔离。网页预览不会改变旧授权。需停止共享时，请本人在原库点「立即撤销」，或在网页点「退出服务」。
+
+合成库测试核对了修复、保留数据卸载、重装及新旧两个 MCP 会话。重装后原有授权到期时间、范围和已用额度不变，撤销对两个会话同时生效。在 Wine 中另用模拟高版本库作为继承的 `YEARTRACE_HOME`，安装自检通过且该库内容未变。这项检查只针对安装自检，不能推断单独运行诊断会跳过正式库。
 
 ## 验证状态
 

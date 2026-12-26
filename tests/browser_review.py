@@ -53,13 +53,45 @@ def run(chromium: str | None, width: int) -> None:
             page.locator('#modal [data-a="close"]').click()
             expect(page.locator("#modal")).not_to_be_visible()
 
-        def proofs(title):
+        def proofs(title, expected=2):
             event(title).locator('[data-a="proofs"]').click()
             buttons = page.locator('#modal [data-a="detail"]')
-            expect(buttons).to_have_count(2)
+            expect(buttons).to_have_count(expected)
             ids = [int(b.get_attribute("data-id")) for b in buttons.all()]
             close()
             return ids
+
+        panel = page.locator("#proofPanel")
+        options = panel.locator('#proofResults [data-a="pickProof"]')
+
+        def open_picker(dialog):
+            toggle = dialog.locator('[data-a="picker"]')
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            expect(panel).to_be_hidden()
+            toggle.click()
+            expect(toggle).to_have_attribute("aria-expanded", "true")
+            expect(panel).to_be_visible()
+            expect(panel.locator("#proofInfo")).to_contain_text("找到")
+            require(
+                panel.evaluate("el => el.scrollWidth <= el.clientWidth + 1"),
+                "Selection panel overflowed its dialog",
+            )
+
+        def find_in_picker(query, *, enter=False):
+            box = panel.locator("#proofQuery")
+            box.fill(query)
+            with page.expect_response(origin + "/api/search") as response:
+                if enter:
+                    box.press("Enter")
+                else:
+                    panel.locator("#proofSearch").click()
+            require(response.value.status == 200, "Local picker search failed")
+            expect(panel).to_be_visible()
+
+        def check_ids(expected):
+            value = form.locator('[name="evidence"]').input_value()
+            current = [int(token.strip()) for token in value.split(",") if token.strip()]
+            require(sorted(current) == sorted(expected), "Picker lost, duplicated or added proof IDs")
 
         def action(button):
             page.once("dialog", lambda dialog: dialog.accept())
@@ -155,7 +187,17 @@ def run(chromium: str | None, width: int) -> None:
         other.fill(str(saved_ids[0]))
         submit("#merge", "merge", status=400)
         expect(page.locator("#dialogerror")).to_contain_text("不同事项")
-        other.fill(str(saved_ids[1]))
+        # Find the duplicate in the modal. The active item must not be selectable.
+        open_picker(page.locator("#merge"))
+        expect(panel.locator("#proofYear")).to_have_count(0)
+        find_in_picker("操作手册交接", enter=True)
+        expect(panel.locator("#proofResults .listItem")).to_have_count(2)
+        expect(panel.locator(".listItem").filter(has_text=main)).to_contain_text("当前事项")
+        expect(options).to_have_count(1)
+        expect(options).to_have_attribute("data-id", str(saved_ids[1]))
+        options.click()
+        expect(options).to_have_attribute("aria-pressed", "true")
+        expect(other).to_have_value(str(saved_ids[1]))
         submit("#merge", "merge")
         counts(17, 12, 5)
         expect(event(duplicate)).to_have_count(0)
@@ -196,8 +238,53 @@ def run(chromium: str | None, width: int) -> None:
             {p["id"] for p in facts[saved_ids[0]]["proofs"]} == set(source_ids),
             "Restoring a merged item lost the original references",
         )
+        # Use free-text evidence selection on the edited item. Keep the merged
+        # references, toggle one result off, and persist only the remainder.
+        event(main).locator('[data-a="edit"]').click()
+        check_ids(source_ids)
+        open_picker(form)
+        expect(panel.locator("#proofYear")).to_have_value(str(YEAR))
+        find_in_picker("今天开始试点")
+        expect(options).to_have_count(2)
+        additional = [int(button.get_attribute("data-id")) for button in options.all()]
+        require(len(set(source_ids + additional)) == 4, "Unexpected overlap in demo evidence")
+        for n in range(2):
+            options.nth(n).click()
+            expect(options.nth(n)).to_have_attribute("aria-pressed", "true")
+            check_ids(source_ids + additional[: n + 1])
+        options.first.click()
+        expect(options.first).to_have_attribute("aria-pressed", "false")
+        expected_ids = source_ids + [additional[1]]
+        check_ids(expected_ids)
+        find_in_picker("完全不存在的合成记录", enter=True)
+        expect(options).to_have_count(0)
+        check_ids(expected_ids)
+        find_in_picker("今天开始试点")
+        expect(options).to_have_count(2)
+        expect(options.last).to_have_attribute("aria-pressed", "true")
+        form.locator('[data-a="picker"]').click()
+        expect(panel).to_be_hidden()
+        check_ids(expected_ids)
+        expect(form.locator('[name="title"]')).to_have_value(main)
+        expect(form.locator('[name="outcome"]')).to_have_value("核对合成材料")
+        expect(form.locator('[name="uncertainty"]')).to_have_value("已确认")
+        submit("#fact", "save")
+        expect(page.locator("#modal")).not_to_be_visible()
+        page.reload()
+        counts(17, 13, 4)
+        require(set(proofs(main, 3)) == set(expected_ids), "Reload did not preserve selected proofs")
+        with page.expect_download() as result:
+            page.locator('#header [data-a="export"]').click()
+        edited = json.loads(result.value.path().read_text("utf-8"))
+        row = next(item for item in edited["facts"] if item["id"] == saved_ids[0])
+        require(
+            sorted(p["id"] for p in row["proofs"]) == sorted(expected_ids),
+            "Confirmed export did not retain the exact proof selection",
+        )
         require(not bridge.status(home)["authorized"], "Local edits must not grant model access")
-    print(f"YearTrace synthetic review, project views, merge and recovery passed at {width}px.")
+    print(
+        f"YearTrace synthetic review, project views, selectors, merge and recovery passed at {width}px."
+    )
 
 
 if __name__ == "__main__":

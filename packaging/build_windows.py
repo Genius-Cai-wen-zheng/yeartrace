@@ -253,6 +253,7 @@ def package(cache: Path, offline: bool) -> dict[str, bytes]:
         "README.md",
         "LICENSE",
         "LICENSE.md",
+        "yeartrace/visible.ps1",
         "tests/test_media_fixtures/README.md",
         "tests/test_media_fixtures/MeloTTS-LICENSE.txt",
     ):
@@ -264,6 +265,8 @@ def package(cache: Path, offline: bool) -> dict[str, bytes]:
         app[name] = checked_sample(name)
     required = {
         "yeartrace/__main__.py",
+        "yeartrace/visible.py",
+        "yeartrace/visible.ps1",
         "yeartrace/static/index.html",
         "yeartrace/static/app.js",
         "yeartrace/static/style.css",

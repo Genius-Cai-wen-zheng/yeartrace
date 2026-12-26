@@ -16,7 +16,10 @@ from pathlib import Path
 async def _check(client) -> None:
     listing = await client.list_tools()
     names = {tool.name for tool in listing.tools}
-    expected = {"yeartrace_" + name for name in ("status", "open", "search", "propose", "confirmed")}
+    expected = {
+        "yeartrace_" + name
+        for name in ("status", "open", "conversations", "search", "propose", "confirmed")
+    }
     if names != expected:
         raise AssertionError("Unexpected tools/list result")
     status = await client.call_tool("yeartrace_status", {})

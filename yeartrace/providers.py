@@ -15,6 +15,7 @@ import re
 import ssl
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, Decimal
@@ -197,28 +198,7 @@ def quote(path: Path, kind: str, provider: str, *, model_dir: Path | None = None
     except (OSError, TypeError, ValueError, OverflowError):
         reason = "无法安全读取或估价，请改用本地识别。"
     else:
-        route = item.route
-        seconds = Decimal(item.frames) / Decimal(item.rate or 1)
-        units = int(seconds.to_integral_value(rounding=ROUND_CEILING)) if route.hourly else 1
-        price = Decimal(route.price)
-        yuan = price * seconds / 3600 if route.hourly else price
-        reserve = price * units / 3600 if route.hourly else price
-        fen = int((reserve * 100).to_integral_value(rounding=ROUND_CEILING))
-        unit = "小时" if route.hourly else "次"
-        return {
-            "status": "ok",
-            "reason": "",
-            "units": units,
-            "seconds": float(seconds),
-            "price_yuan": format(yuan, "f"),
-            "price_fen": fen,
-            "sha256": item.digest,
-            "upload_bytes": len(item.data),
-            "description": f"{route.engine} · {route.price} 元/{unit}，单项预留 {fen} 分，未扣免费额度。",
-            "host": route.host,
-            "price_url": route.price_url,
-            "price_date": _PRICE_DATE,
-        }
+        return _estimate(item)
     return {
         "status": "skipped",
         "units": 0,
@@ -229,6 +209,31 @@ def quote(path: Path, kind: str, provider: str, *, model_dir: Path | None = None
         "upload_bytes": 0,
         "description": reason,
         "reason": reason,
+    }
+
+
+def _estimate(item: _Snapshot) -> dict:
+    route = item.route
+    seconds = Decimal(item.frames) / Decimal(item.rate or 1)
+    units = int(seconds.to_integral_value(rounding=ROUND_CEILING)) if route.hourly else 1
+    price = Decimal(route.price)
+    yuan = price * seconds / 3600 if route.hourly else price
+    reserve = price * units / 3600 if route.hourly else price
+    fen = int((reserve * 100).to_integral_value(rounding=ROUND_CEILING))
+    unit = "小时" if route.hourly else "次"
+    return {
+        "status": "ok",
+        "reason": "",
+        "units": units,
+        "seconds": float(seconds),
+        "price_yuan": format(yuan, "f"),
+        "price_fen": fen,
+        "sha256": item.digest,
+        "upload_bytes": len(item.data),
+        "description": f"{route.engine} · {route.price} 元/{unit}，单项预留 {fen} 分，未扣免费额度。",
+        "host": route.host,
+        "price_url": route.price_url,
+        "price_date": _PRICE_DATE,
     }
 
 
@@ -434,6 +439,7 @@ def recognize(
     *,
     expected_sha256: str | None = None,
     model_dir: Path | None = None,
+    before_submit: Callable[[dict], bool] | None = None,
 ) -> dict:
     """Only after controller approval. Charge conservatively on ambiguous failure."""
     result = {
@@ -445,7 +451,11 @@ def recognize(
         "submitted": False,
     }
     try:
-        if not isinstance(expected_sha256, str) or not re.fullmatch("[a-f0-9]{64}", expected_sha256):
+        if (
+            not callable(before_submit)
+            or not isinstance(expected_sha256, str)
+            or not re.fullmatch("[a-f0-9]{64}", expected_sha256)
+        ):
             raise InputError("请先在本地完成费用预览和文件授权。")
         service = _SERVICES.get(provider)
         if (
@@ -466,6 +476,12 @@ def recognize(
         return result
     except (TypeError, ValueError, OSError, KeyError, OverflowError):
         result["reason"] = "本地准备未通过，未提交。请重新预览。"
+        return result
+
+    # No request or budget reservation until decoding, file validation and signing
+    # are complete. The controller checks the quote for this exact in-memory body.
+    if before_submit(_estimate(snapshot)) is not True:
+        result.update(approval_required=True, reason="授权、凭据或预算已变化，未上传，请重新确认。")
         return result
 
     result["submitted"] = True  # Network errors may arrive after a billable upload.
