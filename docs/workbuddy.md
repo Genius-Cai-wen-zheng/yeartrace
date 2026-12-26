@@ -4,7 +4,7 @@
 
 **先决定哪些资料能给模型看。** 即使使用本机任务，WorkBuddy 的默认模型也可能把对话和工具结果送到云端。若只想在本机整理，直接打开年迹网页即可，不必授权给 WorkBuddy，也不要把聊天导出或本地网页地址贴给模型。云端语音、图片识别是另外的可选服务，需单独选择和确认。
 
-**已验证的范围。** 首轮[本地网页测试](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51924748222)在 Windows Server 2025 和 Ubuntu 24.04 通过。另一次[Windows 测试](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51924790292)中，两版官方 MCP 客户端成功连接年迹并验证拒绝未授权读取。同轮安装验收有失败，未上传发布包。该结果对应提交 `e030517`，不代表你手中安装包的状态。WorkBuddy 桌面端的首次信任、技能加载和模型表现仍需在本人电脑验证。具体版本和检查范围见[验证记录](workbuddy-research.md#验证状态)。
+**已验证的范围。** 在 Windows Server 2025 上，两版官方 MCP 客户端成功连接早期版本并验证拒绝未授权读取。加入会话筛选后的[网页测试](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51927311587)在 Windows Server 2025 和 Ubuntu 24.04 通过。安装测试结果随版本而异，请按所用版本查看[验证记录](workbuddy-research.md#验证状态)。WorkBuddy 桌面端的首次信任、技能加载和模型表现仍需在本人电脑验证。
 
 使用 Codex、Claude Code 或 Kimi Code CLI 时，请看[多客户端安装与提问示例](agents.md)。
 

@@ -4,20 +4,24 @@ import contextlib
 import csv
 import fnmatch
 import hashlib
+import hmac
 import json
 import os
+import secrets
 import sqlite3
 import threading
 import time
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 
-from . import chats, files, review
+from . import chats, files, licensing, review
 from .db import connect, dump, get, now, save_evidence
 
 MODULES = ("files", "chat", "asr", "ocr", "models")
 OPEN = ("queued", "running", "paused", "review")
 MEDIA = ("asr", "ocr")
+_REVIEW_KEY = secrets.token_bytes(32)
+_REQUOTE = "识别接口或计费规则已变，请取消原任务并重新生成费用清单。"
 
 
 def _array(items):
@@ -110,7 +114,7 @@ def compare(c, data):
             continue
         price = Decimal(pricing["yuan"])
         prices[name] = {
-            "full_price": str(price * count) if pricing["unit"] == "次" else None,
+            "full_price": format(price * count, "f") if pricing["unit"] == "次" else None,
             "reserve_fen": int((price * 100).to_integral_value(rounding=ROUND_CEILING)) * count
             if pricing["unit"] == "次"
             else None,
@@ -119,6 +123,7 @@ def compare(c, data):
 
 
 def enqueue(home, data):
+    licensing.require(home)
     with connect(home) as c:
         if get(c, "demo"):
             raise ValueError("演示库只允许核对合成记录")
@@ -167,8 +172,10 @@ def enqueue(home, data):
         if "year" in data:
             review.scope(data["year"], data.get("month"))
             cfg.update(year=data["year"], month=data.get("month"))
-        if provider != "local" and "year" not in cfg:
-            raise ValueError("云端识别需要指定年度")
+        if provider != "local":
+            if "year" not in cfg:
+                raise ValueError("云端识别需要指定年度")
+            cfg["route_id"] = providers.route_id(provider, module)
         cfg["repeat"] = data.get("repeat") is True
     if module not in MEDIA and provider != "local":
         raise ValueError("仅语音和图片可选云端")
@@ -214,11 +221,12 @@ def totals(c, job):
     units = 0
     estimate = Decimal(0)
     for r in c.execute(
-        "SELECT state,count(*),sum(cost),sum(seconds),sum(unit) FROM tasks WHERE job=? GROUP BY state",
+        """SELECT state,count(*),sum(cost),sum(seconds),sum(unit),charged>0
+           FROM tasks WHERE job=? GROUP BY state,charged>0""",
         (job["id"],),
     ):
-        stats[r[0]] = r[1]
-        if r[0] in ("quoted", "processing", "done", "failed"):
+        stats[r[0]] = stats.get(r[0], 0) + r[1]
+        if r[5] or r[0] in ("quoted", "processing"):
             cost += r[2]
             seconds += r[3]
             units += r[4]
@@ -240,7 +248,7 @@ def totals(c, job):
             (job["id"],),
         ):
             estimate += Decimal(row[0]) * row[1]
-    return stats, cost, seconds, units, str(estimate)
+    return stats, cost, seconds, units, format(estimate, "f")
 
 
 def report(c, job):
@@ -289,7 +297,7 @@ def report(c, job):
         "eta": eta,
         "current": current,
         "remaining_cost": quoted[0],
-        "remaining_estimate": str(pending_estimate),
+        "remaining_estimate": format(pending_estimate, "f"),
         "upload_bytes": quoted[1],
         "audio_seconds": quoted[2],
         "cost": cost,
@@ -325,7 +333,7 @@ def reports(c, offset=0):
               WHERE j.provider=? AND t.charged>0 GROUP BY t.price""",
             (provider["provider"],),
         )
-        provider["estimate"] = str(sum(Decimal(r[0]) * r[1] for r in costs))
+        provider["estimate"] = format(sum((Decimal(r[0]) * r[1] for r in costs), Decimal(0)), "f")
     groups = [
         dict(r)
         for r in c.execute("""SELECT module,provider,count(*) AS jobs,
@@ -342,7 +350,39 @@ def reports(c, offset=0):
     }
 
 
+def _review_id(c, job):
+    """Bind the entire reviewed manifest to its route and encrypted credential.
+
+    Only the opaque tag crosses the local Web API. A process restart invalidates
+    old forms. Read the credential once here and carry that exact version into
+    the approval transaction, so a replacement can never silently change payers.
+    """
+    from . import providers, vault
+
+    route = providers.route_id(job["provider"], job["module"])
+    if json.loads(job["config"]).get("route_id") != route:
+        raise ValueError(_REQUOTE)
+    # The caller supplies only a connection to the local YearTrace database.
+    # No client-supplied directory or credential identifier is used.
+    home = Path(c.execute("PRAGMA database_list").fetchone()[2]).parent
+    revision = vault.revision(home, job["provider"])
+    tag = hmac.new(_REVIEW_KEY, digestmod="sha256")
+    tag.update(
+        dump([job["id"], job["provider"], job["module"], route, job["reserved"], revision]).encode()
+    )
+    for row in c.execute(
+        """SELECT t.id,t.label,t.ref,t.cost,t.price,t.unit,t.seconds,t.bytes,e.sha,e.active
+             FROM tasks t LEFT JOIN evidence e ON e.id=t.ref
+            WHERE t.job=? AND t.state='quoted' ORDER BY t.id""",
+        (job["id"],),
+    ):
+        tag.update(dump(list(row)).encode())
+    return tag.hexdigest(), revision
+
+
 def items(c, ix, offset=0, state=""):
+    if state == "quoted" and not c.in_transaction:
+        c.execute("BEGIN")
     job = _job(c, ix)
     where = "job=?"
     args = [ix]
@@ -357,10 +397,20 @@ def items(c, ix, offset=0, state=""):
             [*args, review.integer(offset, 0, 10000000)],
         )
     ]
-    return {"results": result, "total": count, "job": report(c, job)}
+    page = {"results": result, "total": count, "job": report(c, job)}
+    if state == "quoted" and job["provider"] != "local":
+        page["review_id"] = ""
+        if job["state"] == "review" and count:
+            try:
+                page["review_id"], _ = _review_id(c, job)
+            except ValueError as exc:
+                page["review_error"] = str(exc)
+    return page
 
 
 def action(home, ix, command, **data):
+    if command in ("approve", "resume", "retry"):
+        licensing.require(home)
     with connect(home) as c:
         c.execute("BEGIN IMMEDIATE")
         j = _job(c, ix)
@@ -386,7 +436,10 @@ def action(home, ix, command, **data):
                 c.execute("UPDATE jobs SET cursor=0,elapsed=0 WHERE id=?", (ix,))
             elif cloud:
                 # Preserve the failed job's conservative ledger. New requests need new consent.
+                from . import providers
+
                 cfg.pop("approved", None)
+                cfg["route_id"] = providers.route_id(j["provider"], j["module"])
                 new_id = _new(c, j["module"], j["provider"], cfg)
                 n = c.execute(
                     """INSERT INTO tasks(job,label,ref,state) SELECT ?,label,ref,'pending' FROM tasks
@@ -438,7 +491,15 @@ def action(home, ix, command, **data):
                 raise ValueError("费用上限低于保守预留总额，请减少数量或调整上限")
             # Only a digest of DPAPI ciphertext goes into SQLite. Approval, credential
             # changes and individual spend reservations take the same writer lock.
-            cfg["approved"] = vault.revision(home, j["provider"])
+            expected, revision = _review_id(c, j)
+            supplied = data.get("review_id")
+            if (
+                not isinstance(supplied, str)
+                or not supplied.isascii()
+                or not hmac.compare_digest(expected, supplied)
+            ):
+                raise ValueError("凭据、识别接口或上传清单已变，请重新打开费用清单并确认。")
+            cfg["approved"] = revision
             c.execute("UPDATE jobs SET cap=?,elapsed=0 WHERE id=?", (cap, ix))
             state = "queued"
             note = "已授权，仅按清单逐项处理"
@@ -669,12 +730,13 @@ def _chat(c, home, j, cfg, stop):
 
 def _reserve_upload(c, home, j, approved, task, quote, stop):
     """Last authorization checkpoint. No network operation occurs under the DB lock."""
-    from . import vault
+    from . import providers, vault
 
     amount = review.integer(quote["price_fen"], 1, 10000000)
     if (
-        amount != task["cost"]
-        or str(Decimal(quote["price_yuan"])) != task["price"]
+        quote.get("route_id") != providers.route_id(j["provider"], j["module"])
+        or amount != task["cost"]
+        or format(Decimal(quote["price_yuan"]), "f") != task["price"]
         or quote["units"] != task["unit"]
         or quote["seconds"] != task["seconds"]
         or quote["upload_bytes"] != task["bytes"]
@@ -693,16 +755,17 @@ def _reserve_upload(c, home, j, approved, task, quote, stop):
     # or credential replacement that won the writer lock first prevents this spend.
     reserved = c.execute(
         """UPDATE jobs SET reserved=reserved+?
-           WHERE id=? AND provider=? AND state='running'
+           WHERE id=? AND provider=? AND module=? AND state='running'
+           AND json_extract(config,'$.route_id')=?
            AND json_extract(config,'$.approved')=? AND cap>=reserved+?""",
-        (amount, j["id"], j["provider"], approved, amount),
+        (amount, j["id"], j["provider"], j["module"], quote["route_id"], approved, amount),
     ).rowcount
     claimed = (
         reserved
         and c.execute(
-            """UPDATE tasks SET charged=? WHERE id=? AND job=?
+            """UPDATE tasks SET charged=? WHERE id=? AND job=? AND ref=? AND label=?
            AND state='processing' AND charged=0 AND cost=?""",
-            (amount, task["id"], j["id"], amount),
+            (amount, task["id"], j["id"], task["ref"], task["label"], amount),
         ).rowcount
     )
     if not claimed:
@@ -720,6 +783,8 @@ def _media(c, home, j, cfg, task, stop):
     row = c.execute("SELECT * FROM evidence WHERE id=? AND active=1", (task["ref"],)).fetchone()
     if not row or row["source"] != str(path) or files.media_kind(path) != kind:
         raise ValueError("来源已变更，需重新建索引")
+    if row["transcript"] and cfg.get("repeat") is not True:
+        return "skipped", "排队期间已有识别结果，本次跳过，未上传。"
     if path.stat().st_size > files.MAX_FILE or files.digest(path) != row["sha"]:
         raise ValueError("文件内容已变更，需重新建索引")
     if provider == "local":
@@ -730,7 +795,9 @@ def _media(c, home, j, cfg, task, stop):
     else:
         from . import providers, vault
 
-        fp = "cloud:1:" + provider + ":" + kind
+        if cfg.get("route_id") != providers.route_id(provider, kind):
+            return "failed", _REQUOTE
+        fp = f"cloud:2:{provider}:{kind}:" + providers.route_id(provider, kind, billing=False)
     cached = c.execute(
         "SELECT result FROM cache WHERE sha=? AND fingerprint=?", (row["sha"], fp)
     ).fetchone()
@@ -746,13 +813,15 @@ def _media(c, home, j, cfg, task, stop):
             return ("skipped" if quote["status"] == "skipped" else "failed"), quote.get(
                 "reason", "无法报价"
             )
+        if quote.get("route_id") != cfg["route_id"]:
+            return "failed", _REQUOTE
         if quote["sha256"] != row["sha"]:
             raise ValueError("报价时文件发生变化")
         c.execute(
             "UPDATE tasks SET cost=?,price=?,seconds=?,unit=?,bytes=? WHERE id=?",
             (
                 review.integer(quote["price_fen"], 1, 10000000),
-                str(Decimal(quote["price_yuan"])),
+                format(Decimal(quote["price_yuan"]), "f"),
                 quote["seconds"],
                 quote["units"],
                 quote["upload_bytes"],
@@ -845,6 +914,12 @@ def run_one(home, stop=None, ix=None):
         j = _job(c, ix)
         if j["state"] != "queued":
             return False
+        if not licensing.status(home)["active"]:
+            c.execute(
+                "UPDATE jobs SET state='paused',note=?,updated=? WHERE id=?",
+                ("授权待核对，激活后可继续", now(), ix),
+            )
+            return True
         cfg = json.loads(j["config"])
         c.execute("UPDATE jobs SET state='running',updated=? WHERE id=?", (now(), ix))
         c.commit()

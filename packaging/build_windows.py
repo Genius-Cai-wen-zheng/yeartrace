@@ -35,7 +35,8 @@ SYNTHETIC_MEDIA = {
     "report.silk": "6aa331960f1293a99cb82138c8b7dd63b4049d614f8591efff50da01ec8d7454",
 }
 SAMPLES = {
-    "docs/assets/review.png": "d40d9bfd6df5264ef15d1ddf29fffd1297fdda7999bd1f35fa039119cecff3b3",
+    "prompts/YearTrace-Agent.txt": "d03b4216b98ee3a4570e652a1bd465f80a511aec9282848beec0ebc9c4bbe5a5",
+    "docs/assets/review.png": "7457954e2d2755edfe7db088617a0ab5d5f33d739bf482c3339af99a80ad4fe5",
     "examples/messages.jsonl": "9134f497077e139e18385cf49add39ba0d2a74ce85793f3cbab0b96c1b0867bb",
     "examples/files/春季交付清单-v1.md": "0acada851fa44219b1fa85d3d3be7f8ddff8efec29d261057bdc8c83eddab8d9",
     "examples/files/春季交付清单-v2.md": "ef40bc25b4d90d28a6f53614d4dcdd757e8109ab412330b6982205876ad0e936",
@@ -78,7 +79,7 @@ def checked_sample(name: str) -> bytes:
     if source.resolve() != source or not source.is_file():
         raise ValueError(f"测试材料缺失或为链接 {name}")
     data = source.read_bytes()
-    if source.suffix.lower() in (".jsonl", ".md"):
+    if source.suffix.lower() in (".jsonl", ".md", ".txt"):
         data = data.replace(b"\r\n", b"\n")
     if digest(data) != SAMPLES[name]:
         raise ValueError(f"合成样本摘要不符，为保护隐私已停止打包 {name}")
@@ -214,7 +215,47 @@ def cmd(text: str) -> bytes:
     )
 
 
-def package(cache: Path, offline: bool) -> dict[str, bytes]:
+def commercial_verifier(pin: Path, go: str) -> bytes:
+    """Build only the verifying command, offline. Never read the vendor seed."""
+    if pin.suffix.lower() != ".pub" or pin.is_symlink() or not pin.is_file() or pin.stat().st_size > 80:
+        raise ValueError("请指定签发工具生成的 .pub 公钥文件")
+    pub = pin.read_text(encoding="ascii").strip()
+    if not re.fullmatch("[a-f0-9]{64}", pub) or pub == "0" * 64:
+        raise ValueError("发布公钥格式错误")
+    env = dict(
+        os.environ,
+        GOOS="windows",
+        GOARCH="amd64",
+        CGO_ENABLED="0",
+        GOTOOLCHAIN="local",
+        GOENV="off",
+        GOPROXY="off",
+        GOWORK="off",
+        GOFLAGS="",
+    )
+    with tempfile.TemporaryDirectory() as name:
+        exe = Path(name) / "yeartrace-verify.exe"
+        subprocess.run(
+            [
+                go,
+                "build",
+                "-trimpath",
+                "-buildvcs=false",
+                "-ldflags=-s -w -X main.publicKey=" + pub,
+                "-o",
+                str(exe),
+                "./cmd/verifier",
+            ],
+            check=True,
+            env=env,
+            cwd=ROOT / "licensing",
+        )
+        return exe.read_bytes()
+
+
+def package(
+    cache: Path, offline: bool, *, public_key: Path | None = None, go: str = "go"
+) -> dict[str, bytes]:
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     if config["dependencies"] != [f"pypdf=={PYPDF}"]:
         raise ValueError("项目依赖已变化，请更新安装锁定清单后再打包")
@@ -291,11 +332,20 @@ def package(cache: Path, offline: bool) -> dict[str, bytes]:
     }
     if required - app.keys():
         raise ValueError(f"打包缺少文件 {sorted(required - app.keys())}")
+    if public_key is not None:
+        if config["version"].split(".")[0] not in ("0", "1"):
+            raise ValueError("请先核对下一主版本签发政策")
+        verifier = commercial_verifier(public_key, go)
+        app["yeartrace/yeartrace-verify.exe"] = verifier
+        app["yeartrace/edition.py"] = (
+            f'"""Commercial distribution. Public verification only."""\nPAID = True\nVERIFIER_SHA256 = "{digest(verifier)}"\n'
+        ).encode("ascii")
     app[SKILL_NAME] = skill_zip(app)
     app["manifest.json"] = encode(
         {
             "product": "YearTrace",
             "version": config["version"],
+            "edition": "entitlements-v1" if public_key is not None else "trial",
             "format": 1,
             "files": {name: digest(data) for name, data in app.items()},
         }
@@ -353,8 +403,11 @@ def main() -> None:
     parser.add_argument("--cache", type=Path, default=ROOT / "build" / "cache")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     parser.add_argument("--offline", action="store_true", help="禁止下载，要求缓存含全部固定依赖")
-    parser.add_argument("--zip-only", action="store_true", help="仅构建应用与技能 ZIP，无需 Go")
+    parser.add_argument("--zip-only", action="store_true", help="仅构建应用与技能 ZIP，试用版无需 Go")
     parser.add_argument("--sources", action="store_true", help="仅列出软件和模型来源，不联网或构建")
+    parser.add_argument(
+        "--commercial-public-key", type=Path, help="可选，仅使用专用 .pub 公钥构建离线权益验证版本"
+    )
     parser.add_argument("--go", default="go", help="Go 命令（可指定绝对路径）")
     args = parser.parse_args()
     if args.sources:
@@ -365,11 +418,13 @@ def main() -> None:
     with tempfile.TemporaryDirectory(dir=output) as name:
         folder = Path(name)
         zip_path, exe_path = folder / ZIP_NAME, folder / EXE_NAME
-        files = package(args.cache, args.offline)
+        files = package(args.cache, args.offline, public_key=args.commercial_public_key, go=args.go)
         make_zip(files, zip_path)
         skill_path = folder / SKILL_NAME
         skill_path.write_bytes(files[f"app/{SKILL_NAME}"])
-        artifacts = [zip_path, skill_path]
+        prompt_path = folder / "YearTrace-Agent.txt"
+        prompt_path.write_bytes(files["app/prompts/YearTrace-Agent.txt"])
+        artifacts = [zip_path, skill_path, prompt_path]
         if not args.zip_only:
             make_exe(zip_path, exe_path, args.go)
             artifacts.append(exe_path)

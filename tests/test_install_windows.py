@@ -108,7 +108,13 @@ class WindowsReleaseTests(unittest.TestCase):
 
     def test_setup_repair_cli_mcp_and_removal(self):
         names = set()
-        expected = {self.zip.name, self.exe.name, self.skill.name, "Install-YearTrace.ps1"}
+        expected = {
+            self.zip.name,
+            self.exe.name,
+            self.skill.name,
+            "Install-YearTrace.ps1",
+            "YearTrace-Agent.txt",
+        }
         for line in (self.zip.parent / "SHA256SUMS.txt").read_text("ascii").splitlines():
             checksum, name = line.split()
             names.add(name)
@@ -117,6 +123,11 @@ class WindowsReleaseTests(unittest.TestCase):
                 hashlib.sha256((self.zip.parent / name).read_bytes()).hexdigest(), checksum
             )
         self.assertEqual(names, expected)
+        self.assertEqual(
+            (self.unpack / "app" / "prompts" / "YearTrace-Agent.txt").read_bytes(),
+            (self.zip.parent / "YearTrace-Agent.txt").read_bytes(),
+        )
+        self.assertFalse((self.unpack / "app" / "yeartrace" / "yeartrace-verify.exe").exists())
         self.assertEqual((self.unpack / "app" / self.skill.name).read_bytes(), self.skill.read_bytes())
         original = b'\xef\xbb\xbf{ "mcpServers": { "other": {"command": "other.exe"} } }\r\n'
         self.config.write_bytes(original)

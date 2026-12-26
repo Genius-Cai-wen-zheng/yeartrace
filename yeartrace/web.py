@@ -41,6 +41,35 @@ def _environment(home, c):
 
 def dispatch(server, route, p):
     home = server.home
+    if route == "protection":
+        from . import protection
+
+        return protection.status(home)
+    if route == "agent":
+        from . import onboarding
+
+        with db.connect(home) as c:
+            demo = db.get(c, "demo", False)
+        return onboarding.dispatch(home, p, demo=demo)
+    if route in ("license", "subscription"):
+        from . import licensing
+
+        with db.connect(home) as c:
+            if db.get(c, "demo", False):
+                raise ValueError("请在正式资料库中查看版本与授权")
+        if p.get("action") == "status" and set(p) == {"action"}:
+            return licensing.status(home)
+        if p.get("action") == "offers" and set(p) == {"action"}:
+            return licensing.offers()
+        if p.get("action") == "request" and p.get("ack") is True and set(p) == {"action", "ack"}:
+            return licensing.request(home)
+        if (
+            p.get("action") in ("activate", "apply")
+            and p.get("ack") is True
+            and set(p) == {"action", "ack", "token"}
+        ):
+            return licensing.activate(home, p.get("token"))
+        raise ValueError("请确认本次本机授权操作")
     if route in (
         "credentials",
         "pick",
@@ -146,10 +175,6 @@ def dispatch(server, route, p):
             from . import triage
 
             return triage.local_page(c, p)
-        if route == "protection":
-            from . import protection
-
-            return protection.status(home)
         if route == "protected_export":
             from . import protection
 

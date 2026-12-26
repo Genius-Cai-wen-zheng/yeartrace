@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from . import chats, files, jobs, review
+from . import chats, files, jobs, licensing, review
 from .db import connect, dump, get, save_evidence
 
 # A date header is mandatory. Never guess the year for relative dates such as "昨天".
@@ -74,6 +74,7 @@ def parse_paste(text, chat, mode, project):
 
 
 def paste(home, data):
+    licensing.require(home)
     if data.get("authorized") is not True:
         raise ValueError("请确认您有权使用所粘贴的聊天记录")
     messages = parse_paste(
@@ -142,6 +143,7 @@ def batch(home, data):
     """Revalidate every selected file before atomically queuing the complete manifest."""
     if data.get("authorized") is not True:
         raise ValueError("请确认本人有权读取这些资料")
+    licensing.require(home)
     root = files.safe_path(review.string(data.get("path"), 4096), home, directory=True)
     names = data.get("names")
     if not isinstance(names, list) or not 1 <= len(names) <= 300:

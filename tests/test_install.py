@@ -118,6 +118,16 @@ class InstallationTests(unittest.TestCase):
             )
         self.assertIn(b"yeartrace", (self.root / "mcp.json").read_bytes())
 
+    def test_non_trial_manifest_never_promises_pricing_or_payment(self):
+        path = self.source / setup.MANIFEST
+        path.write_bytes(
+            setup.encode(setup.strict_json(path.read_bytes()) | {"edition": "entitlements-v1"})
+        )
+        self.install(skip=True)
+        for forbidden in ("试用版", "不收取授权费", "已收款", "已付款", "购买价格"):
+            self.assertNotIn(forbidden, str(self.output.call_args_list))
+        self.assertNotRegex(str(self.output.call_args_list), r"\d+\s*元")
+
     def test_config_parse_failures_do_not_rewrite_existing_json(self):
         for raw in (
             b'{"a": 1, "a": 2}',
@@ -278,6 +288,34 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(setup.verify(self.app), setup.verify(self.source))
         self.assertFalse((self.root / "app.staging").exists())
 
+    @unittest.skipUnless(os.name == "nt", "requires Windows directory sharing semantics")
+    def test_real_directory_handle_released_before_retry(self):
+        import ctypes as ct
+        from ctypes.wintypes import DWORD, HANDLE, LPCWSTR
+
+        kernel = ct.WinDLL("kernel32.dll", winmode=0x0800, use_last_error=True)
+        kernel.CreateFileW.argtypes = [LPCWSTR, DWORD, DWORD, HANDLE, DWORD, DWORD, HANDLE]
+        kernel.CreateFileW.restype = HANDLE
+        kernel.CloseHandle.argtypes = [HANDLE]
+        # Open our synthetic directory for listing. Share reads and writes but
+        # deliberately omit FILE_SHARE_DELETE, the source of Windows rename races.
+        handle = kernel.CreateFileW(str(self.source), 1, 3, None, 3, 0x02000000, None)
+        if handle == HANDLE(-1).value:
+            raise ct.WinError(ct.get_last_error())
+
+        def release(*_):
+            nonlocal handle
+            if handle:
+                kernel.CloseHandle(handle)
+                handle = None
+
+        target = self.temp / "moved"
+        self.addCleanup(release)
+        with patch.object(setup.time, "sleep", side_effect=release) as sleep:
+            setup.move_directory(self.source, target)
+        sleep.assert_called()
+        self.assertEqual(setup.verify(target)["version"], "0.1.0")
+
     def test_persistent_lock_restores_previous_version_and_releases_for_repair(self):
         self.install()
         self.fixture("0.2.0")
@@ -348,6 +386,36 @@ class InstallationTests(unittest.TestCase):
                 self.assertEqual(setup.verify(self.app), setup.verify(self.source))
                 for name in ("app.previous", "app.staging"):
                     self.assertFalse((self.root / name).exists())
+
+    def test_interrupted_same_version_repair_can_be_retried_without_deleting_data(self):
+        self.install()
+        personal = self.root / "data" / "archived.txt"
+        personal.parent.mkdir()
+        personal.write_bytes(b"keep")
+        damaged = self.app / "yeartrace" / "__main__.py"
+        damaged.unlink()
+        self.probe.side_effect = RuntimeError("interrupted")
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            self.install()
+        self.assertFalse(damaged.exists())
+        self.probe.side_effect = None
+        self.install()
+        self.assertEqual(setup.verify(self.app), setup.verify(self.source))
+        self.assertEqual(personal.read_bytes(), b"keep")
+
+    def test_unexpected_release_during_recovery_preserves_old_tree(self):
+        current = self.install()
+        self.fixture("0.2.0")
+        current.state["pending"] = setup.sha_file(self.source / setup.MANIFEST)
+        current.save()
+        previous = self.root / "app.previous"
+        self.app.rename(previous)
+        self.fixture("0.3.0")
+        shutil.copytree(self.source, self.app)
+        with self.assertRaisesRegex(ValueError, "保留原版本"):
+            self.install()
+        self.assertEqual(setup.verify(previous)["version"], "0.1.0")
+        self.assertEqual(setup.verify(self.app)["version"], "0.3.0")
 
     def test_tampered_source_is_rejected_before_smoke_test(self):
         (self.source / "yeartrace" / "__main__.py").write_bytes(b"changed")

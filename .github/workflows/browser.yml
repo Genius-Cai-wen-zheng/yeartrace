@@ -68,4 +68,5 @@ jobs:
             python tests/browser_review.py --chromium bundled --width "$width"
             python tests/browser_channels.py --chromium bundled --width "$width"
             python tests/browser_visible.py --chromium bundled --width "$width"
+            python tests/browser_agents.py --chromium bundled --width "$width"
           done

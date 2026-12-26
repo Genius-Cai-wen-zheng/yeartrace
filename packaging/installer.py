@@ -228,9 +228,9 @@ def move_directory(source: Path, target: Path, *, manifest_sha: str | None = Non
         plain(target)
         if not os.path.samestat(source.lstat(), original) or target.exists():
             raise ValueError("移动目录时发现并发更改，已停止")
-        if attempt and manifest_sha is not None:
-            # Time spent waiting must not turn a modified staging tree into an
-            # approved installation, even if the local manifest also changed.
+        if manifest_sha is not None:
+            # A self-test or a delayed move must not turn a modified staging tree
+            # into an approved installation, even if the manifest also changed.
             verify(source)
             if sha_file(source / MANIFEST) != manifest_sha:
                 raise ValueError("重试前应用清单已变化，已停止")
@@ -513,7 +513,14 @@ class Setup:
         # A stopped copy cannot replace a working install. Recover a stopped rename first.
         if previous.exists() and not self.app.exists():
             move_directory(previous, self.app)
-        if pending and (self.app / MANIFEST).is_file() and sha_file(self.app / MANIFEST) == pending:
+        # A failed same-version repair leaves the old, damaged tree with its
+        # original manifest. Let the normal repair path handle it below.
+        if (
+            pending
+            and (previous.exists() or self.state.get("manifest") != pending)
+            and (self.app / MANIFEST).is_file()
+            and sha_file(self.app / MANIFEST) == pending
+        ):
             complete = verify(self.app)
             self.state.update(
                 version=complete["version"], manifest=pending, application_files=list(complete["files"])
@@ -521,6 +528,8 @@ class Setup:
             self.save()
         if previous.exists():
             verify(self.app)
+            if sha_file(self.app / MANIFEST) != pending:
+                raise ValueError("目标目录发生变化，已保留原版本")
             remove_tree(previous)
         if stage.exists():
             remove_tree(stage)

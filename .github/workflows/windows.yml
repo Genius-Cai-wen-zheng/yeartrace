@@ -71,6 +71,18 @@ jobs:
           cache: false
       - name: Download pinned inputs and build Windows distributions
         run: python packaging/build_windows.py
+      - name: Verify optional subscription interface with a temporary issuer and no live account
+        env:
+          YEARTRACE_TEST_COMMERCIAL: "1"
+          GOWORK: "off"
+          GOPROXY: "off"
+          GOTOOLCHAIN: "local"
+        run: |
+          go -C licensing test -count=1 ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go -C licensing vet ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_licensing.py -v
       - name: Verify the bootstrap on Windows PowerShell 5.1
         shell: powershell
         run: |
@@ -99,6 +111,7 @@ jobs:
             dist/YearTrace-Setup-x64.exe
             dist/YearTrace-Windows-x64.zip
             dist/YearTrace-Skill.zip
+            dist/YearTrace-Agent.txt
             dist/Install-YearTrace.ps1
             dist/SHA256SUMS.txt
           if-no-files-found: error

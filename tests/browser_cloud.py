@@ -49,7 +49,7 @@ def run(chromium, width):
 
     sys.path.insert(0, str(ROOT))
     from yeartrace import bridge, db, jobs, providers, vault
-    from yeartrace.media.prepare import image_snapshot
+    from yeartrace.media.prepare import image_snapshot, pcm_to_wav
 
     calls = []
     denied = []
@@ -76,11 +76,10 @@ def run(chromium, width):
         return guarded
 
     def fake_protection(value, provider, *, decrypt):
-        token = b"test-stub-opaque-reference"
         if decrypt:
-            require(value == token, "Invalid test credential reference")
-            return bytearray(in_memory[provider])
-        in_memory[provider] = bytes(value)
+            return bytearray(in_memory[(provider, bytes(value))])
+        token = f"test-stub-opaque-reference-{len(in_memory)}".encode("ascii")
+        in_memory[provider, token] = bytes(value)
         return token
 
     def post(host, path, headers, body):
@@ -179,6 +178,7 @@ def run(chromium, width):
         media_form.locator('[data-a="compare"]').click()
         expect(page.locator("#modal")).to_contain_text("去重后 1 件")
         expect(page.locator("#modal")).to_contain_text("参考 ¥0.15")
+        expect(page.locator("#modal")).to_contain_text("参考 ¥0.0825")
         expect(page.locator("#modal")).to_contain_text("本机离线")
         expect(page.locator("#modal")).to_contain_text("百度智能云")
         page.locator('#modal [data-a="useService"][data-id="local"]').click()
@@ -188,6 +188,16 @@ def run(chromium, width):
         expect(media_form.locator('[name="month"]')).to_have_value("3")
         expect(media_form.locator('[name="limit"]')).to_have_value("2")
         require(not calls, "Comparing providers submitted a request")
+        media_form.locator("#service").select_option("aliyun")
+        fractional = task(quote("春季"))
+        expect(fractional).to_contain_text("预计总费用 ¥0.0825", timeout=25_000)
+        fractional.locator('[data-a="approve"]').click()
+        expect(page.locator("#approve")).to_contain_text("本次待上传预计 ¥0.0825")
+        expect(page.locator('#approve [name="cap"]')).to_have_value("0.09")
+        page.locator('#modal [data-a="close"]').click()
+        control(fractional.locator('[data-a="cancel"]'))
+        require(not calls, "Fractional OCR quote submitted a request")
+        ocr()
         job_id = quote("春季")
         job = task(job_id)
         expect(job).to_contain_text("待授权", timeout=25_000)
@@ -198,6 +208,7 @@ def run(chromium, width):
         expect(form).to_contain_text("ocr.tencentcloudapi.com")
         expect(form).to_contain_text("1 件")
         expect(form).to_contain_text("请先前往")
+        expect(form.locator('[name="consent"]')).to_have_count(0)
         form.locator('[data-a="quoted"]').click()
         expect(page.locator("#modal .listItem")).to_have_count(1)
         expect(page.locator("#modal")).to_contain_text("春季清单")
@@ -240,6 +251,18 @@ def run(chromium, width):
         require(not calls, "Insufficient budget did not block upload")
         unseal.assert_not_called()
         form.locator('[name="cap"]').fill("0.15")
+        # A second settings window changes the payer after the original review
+        # was opened. Same provider, identical filenames, count and total.
+        vault.save(home, PROVIDER, KEYS | {"secret_id": "different-synthetic-payer"})
+        submit("#approve", "control", status=400)
+        expect(page.locator("#dialogerror")).to_contain_text("重新打开费用清单")
+        require(not calls, "A stale review authorized a different payer")
+        unseal.assert_not_called()
+        page.locator('#modal [data-a="close"]').click()
+        vault.save(home, PROVIDER, KEYS)
+        job.locator('[data-a="approve"]').click()
+        expect(consent).not_to_be_checked()
+        consent.check()
         submit("#approve", "control")
         expect(job).to_contain_text("已结束", timeout=25_000)
         expect(job).to_contain_text("累计预留 ¥0.15")
@@ -278,6 +301,30 @@ def run(chromium, width):
         page.locator('[data-a="revoke"]').click()
         expect(page.locator('[data-a="revoke"]')).not_to_be_visible()
         require(not bridge.status(home)["authorized"], "Revocation was not applied")
+
+        # Eight seconds plus one 16 kHz sample crosses the per-second ceiling.
+        # Check the full Decimal string in both the card and the review dialog.
+        sound = folder / "时长样本.wav"
+        sound.write_bytes(pcm_to_wav(bytes((8 * 16000 + 1) * 2), 16000))
+        os.utime(sound, (stamp, stamp))
+        nav("import")
+        form = page.locator("#import")
+        form.locator('[data-a="type"][data-id="files"]').click()
+        form.locator('[name="path"]').fill(str(folder))
+        form.locator('[name="authorized"]').check()
+        indexed = submit("#import", "enqueue")["id"]
+        expect(task(indexed)).to_contain_text("已结束", timeout=25_000)
+        nav("media")
+        page.locator('[data-a="media"][data-id="asr"]').click()
+        page.locator("#service").select_option("volcengine")
+        hourly = task(quote("时长样本"))
+        expect(hourly).to_contain_text("预计总费用 ¥0.010000078125", timeout=25_000)
+        hourly.locator('[data-a="approve"]').click()
+        expect(page.locator("#approve")).to_contain_text("本次待上传预计 ¥0.010000078125")
+        expect(page.locator('#approve [name="cap"]')).to_have_value("0.02")
+        page.locator('#modal [data-a="close"]').click()
+        control(hourly.locator('[data-a="cancel"]'))
+        require(len(calls) == 1, "Hourly quote submitted a request")
         with db.connect(home) as conn:
             total = conn.execute("SELECT SUM(reserved) FROM jobs").fetchone()[0]
             require(total == 15, "Incorrect final simulated billing ledger")

@@ -71,6 +71,11 @@ def parser():
         else:
             s.add_argument("--all-dates", action="store_true")
             s.add_argument("--rehash", action="store_true")
+    s = sub.add_parser(
+        "subscription", aliases=["license"], help="本机订阅状态与离线凭证，无默认收费方案"
+    )
+    s.add_argument("action", choices=("status", "offers", "request", "activate", "apply"))
+    s.add_argument("file", type=Path, nargs="?")
     s = sub.add_parser("models")
     s.add_argument("action", choices=("install", "status"))
     s.add_argument(
@@ -100,6 +105,18 @@ def parser():
 def execute(args):
     home = args.home.expanduser().absolute()
     cmd = args.cmd
+    if cmd in ("license", "subscription"):
+        from . import licensing
+
+        if args.action in ("activate", "apply"):
+            if args.file is None:
+                raise ValueError("请指定本人收到的 .ytpass 文件")
+            return licensing.activate_file(home, args.file.absolute())
+        if args.file is not None:
+            raise ValueError("只有激活操作需要文件")
+        if args.action == "offers":
+            return licensing.offers()
+        return licensing.request(home) if args.action == "request" else licensing.status(home)
     if cmd == "agents":
         from . import agents
 

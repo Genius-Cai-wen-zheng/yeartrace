@@ -17,3 +17,12 @@ test-results/
 **/session.json
 **/*.dpapi
 **/worker.lock
+# Offline commercial receipts and distributor keys do not belong in a source tree.
+*.key
+*.ytpass
+*.pfx
+*.p12
+*.pem
+issuer.pub
+/licensing/verifier
+/licensing/*.exe

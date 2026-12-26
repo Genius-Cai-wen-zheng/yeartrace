@@ -11,7 +11,15 @@ const e = (v) =>
     (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[x],
   );
 const fmt = (v) => (+v || 0).toLocaleString('zh-CN');
-const yuan = (n) => '¥' + Number(n || 0).toFixed(n > 0 && n < 0.01 ? 5 : 2);
+const yuan = (n) => {
+  // Provider estimates are Decimal strings. Formatting through binary floats can
+  // round a sub-cent price down, so only integer-fen display uses toFixed.
+  if (typeof n === 'number') return '¥' + n.toFixed(2);
+  const value = String(n || '0');
+  if (!/^\d+(?:\.\d+)?$/.test(value)) return '待核对';
+  const [whole, fraction = ''] = value.split('.');
+  return '¥' + whole + '.' + fraction.replace(/0+$/, '').padEnd(2, '0');
+};
 const dur = (s) =>
   s == null
     ? '等待实测'
@@ -1191,6 +1199,112 @@ function permissionFields(mode) {
     field('仅限匹配的内容（可选）', input('query', '', 'maxlength="120" placeholder="关键词"'))
   );
 }
+let agentRequest = 0;
+async function agentWizard(client = 'workbuddy', action = 'select') {
+  const ack = ['install', 'remove'].includes(action);
+  if (ack && !$('#modal [name=workspaceAck]')?.checked) return toast('请先核对并确认目标与操作');
+  const ticket = ++agentRequest;
+  dialog('连接本机 Agent', notice(action === 'check' ? '正在使用临时库测试本机连接…' : '正在核对专属工作区…'));
+  const r = await api('agent', { client, action, ack });
+  if (!modal.open || ticket !== agentRequest) return;
+  const status = {
+    available: '可创建',
+    installed: '已安装',
+    unchanged: '已安装，无需变更',
+    verified: '本机自检通过',
+    configured: '已配置',
+    absent: '尚未配置',
+    removed: '已移除',
+    conflict: '存在冲突，已保留原文件',
+  };
+  const installed = ['installed', 'unchanged', 'verified', 'configured'].includes(r.status);
+  const message = installed
+    ? '我确认仅移除此工作区内由年迹创建且未被改动的配置和技能。'
+    : '我确认在此目录建立年迹的 MCP 配置与技能文件。';
+  dialog(
+    '连接本机 Agent',
+    field(
+      '选择 Windows 客户端',
+      '<select id="agentClient">' + r.choices.map((x) => opt(x.id, x.label, client)).join('') + '</select>',
+    ) +
+      '<article id="agentState" class="listItem stack tight"><div class="spread"><h3>' +
+      e(r.label) +
+      ' · ' +
+      (r.demo ? '演示库' : '本人资料库') +
+      '</h3>' +
+      badge(status[r.status] || '待检查') +
+      '</div>' +
+      '<p class="wrap" id="workspacePath">' +
+      e(r.workspace) +
+      '</p><div>' +
+      btn('copyWorkspace', '复制目录路径', 'small') +
+      '</div>' +
+      '<p class="sub wrap">' +
+      r.files.map((x) => e(x)).join('<br>') +
+      '</p></article>' +
+      notice(r.notice, r.status === 'conflict' ? 'warn' : '') +
+      (r.tools.length
+        ? '<p class="sub wrap">临时库检测到 ' +
+          r.tools.length +
+          ' 个工具。' +
+          r.tools.map((x) => e(x)).join(' · ') +
+          '</p>'
+        : '') +
+      '<p class="sub">仅处理所选专属工作区，不安装客户端，不修改其他项目，不会启用资料授权。首次启动和项目授权请在客户端内确认。</p>' +
+      (installed ? '<div>' + btn('workspaceCheck', '本机自检', 'primary', client) + '</div>' : '') +
+      (r.status === 'conflict'
+        ? ''
+        : check('workspaceAck', message) +
+          '<div>' +
+          btn(
+            installed ? 'workspaceRemove' : 'workspaceInstall',
+            installed ? '移除本工作区配置' : '配置 MCP 和 Skill',
+            installed ? 'danger' : 'primary',
+            client,
+          ) +
+          '</div>'),
+  );
+}
+function licensePanel(r) {
+  const renewal = { none: '无自动续费', automatic: '渠道记录为自动续费', cancelled: '已取消下期续费' };
+  const planInfo = r.plan
+    ? '<article class="listItem stack tight"><div class="spread"><h3>' +
+      e(r.plan) +
+      '</h3>' +
+      badge(r.access === 'term' ? '按期使用' : '长期授权') +
+      '</div>' +
+      '<p>凭证更新于 ' +
+      e(r.issued.replace('T', ' ').replace('Z', ' UTC')) +
+      '</p>' +
+      (r.valid_until
+        ? '<p>本期截止　' + e(r.valid_until.replace('T', ' ').replace('Z', ' UTC')) + '</p>'
+        : '') +
+      '<p>' +
+      e(renewal[r.renewal] || '续费状态未知') +
+      '</p></article>'
+    : '';
+  dialog(
+    '版本与订阅',
+    notice(r.message, r.active ? '' : 'warn') +
+      (!r.paid
+        ? '<p class="sub">暂无收费方案。此版本未接入收款，不会自动续费或生成机器标识。第三方模型和可选云服务费用由各自服务商收取。</p>'
+        : planInfo +
+          '<p class="sub">此处仅核验本机凭证，不发起支付。续期或取消自动续费需在原订单渠道操作，然后导入更新凭证。实际账单请以该渠道为准。</p>' +
+          '<p>申请码由本机随机生成，无硬件编号或工作资料。仅在原订单渠道提供给签发方，本页不会自动上传。</p>' +
+          '<div>' +
+          btn('licenseRequest', '获取本机申请码') +
+          '</div><div id="licenseCode" class="wrap" aria-live="polite"></div>' +
+          '<form id="licenseForm" class="stack">' +
+          field(
+            '粘贴收到的 .ytpass 文件内的完整授权文字',
+            '<textarea name="token" spellcheck="false" autocomplete="off" maxlength="2048" rows="4" required></textarea>',
+          ) +
+          check('ack', '我确认在此 Windows 账户下保存并核验新凭证。', true) +
+          submit('本机核验并更新') +
+          '</form>'),
+  );
+}
+
 function privacyPage() {
   const p = data.permission;
   return (
@@ -1261,7 +1375,13 @@ function privacyPage() {
     btn('preview', '先看脱敏样例') +
     submit('确认临时授权') +
     '</div></form></div>' +
-    '<section class="stack"><article class="card stack tight"><h2>两种授权互相独立</h2><p class="sub">Agent 获取有限文本，无法通过这些工具确认事项或指定上传路径。云端 ASR / OCR 只处理另行核准的文件。</p>' +
+    '<section class="stack">' +
+    (data.windows
+      ? '<article class="card stack tight"><h2>连接本机 Agent</h2><p class="sub">为 WorkBuddy、Codex、Claude Code 或 Kimi Code 创建专属工作区。已通过安装器启用 WorkBuddy 时无需重复配置。</p>' +
+        btn('agentWizard', '选择客户端与安装技能', 'link') +
+        '</article>'
+      : '') +
+    '<article class="card stack tight"><h2>两种授权互相独立</h2><p class="sub">Agent 获取有限文本，无法通过这些工具确认事项或指定上传路径。云端 ASR / OCR 只处理另行核准的文件。</p>' +
     btn('nav', '语音与图片设置', 'link', 'media') +
     '</article>' +
     '<article class="card stack tight"><h2>先圈定重点会话</h2><p class="sub">核对覆盖月份，再选工作群、主管和关键协作人。</p>' +
@@ -1269,6 +1389,7 @@ function privacyPage() {
     '</article>' +
     '<article class="card stack tight"><h2>本机数据保护</h2><p class="sub">SQLite 本身未加密。Windows 可将已确认事项单独加密导出。</p>' +
     btn('protection', '检查保护状态与导出', 'link') +
+    (!data.demo ? btn('licenseStatus', '版本与订阅', 'link') : '') +
     '</article>' +
     '<article class="card stack tight"><h2>清理资料</h2><p class="sub">删除本库的索引、事项、缓存、任务和预算记录。原件、模型和凭据保留。先核对费用并导出已确认事项。</p>' +
     btn('purge', '清除本地索引', 'danger') +
@@ -1373,9 +1494,7 @@ function mediaPage() {
         '">官方控制台</a> 开通服务并设置限额，核对 <a rel="noreferrer" target="_blank" href="' +
         e(price.url) +
         '">官方价格</a>。使用短期最小权限凭据。</p>' +
-        notice(
-          '只在本机填写，禁止发送给 Agent。使用 Windows 当前用户 DPAPI 加密保存，无法在其他系统保存。',
-        ) +
+        notice('只在本机填写，禁止发送给 Agent。使用 Windows 当前用户 DPAPI 加密保存，无法在其他系统保存。') +
         target.fields
           .map((k) => field(k, input(k, '', 'type="password" required autocomplete="new-password"')))
           .join('') +
@@ -1683,9 +1802,9 @@ async function approve(id) {
     t = env.services[j.provider],
     price = t.pricing[j.module],
     n = j.stats.quoted;
-  activeJob = j;
+  activeJob = { ...j, review_id: r.review_id };
   const history = env.timings.find((s) => s.module === j.module && s.provider === j.provider);
-  const total = Number(j.remaining_estimate).toFixed(5);
+  const total = yuan(j.remaining_estimate);
   dialog(
     '上传前核对 · ' + t.name,
     '<form id="approve" class="stack">' +
@@ -1705,7 +1824,7 @@ async function approve(id) {
       (j.upload_bytes / 1048576).toFixed(2) +
       ' MiB' +
       (j.audio_seconds ? ' · 音频 ' + dur(j.audio_seconds) : '') +
-      '</h3><p class="sub">本次待上传预计 ¥' +
+      '</h3><p class="sub">本次待上传预计 ' +
       total +
       '，单价 ¥' +
       price.yuan +
@@ -1750,9 +1869,15 @@ async function approve(id) {
           'type="number" min="0.01" step="0.01" max="100000" required',
         ),
       ) +
-      (t.configured ? '' : notice('请先前往「语音与图片」选择服务并保存 Windows 凭据。', 'warn')) +
-      check('consent', '我已核对服务商、清单和价格，同意上传这批文件并承担可能的费用。', true) +
-      submit('确认并按预算上传') +
+      (r.review_id && t.configured
+        ? check('consent', '我已核对服务商、清单和价格，同意上传这批文件并承担可能的费用。', true) +
+          submit('确认并按预算上传')
+        : notice(
+            !t.configured
+              ? '请先前往「语音与图片」选择服务并保存 Windows 凭据，然后重新打开报价核对。'
+              : r.review_error || '报价已过期，请重新打开核对。',
+            'warn',
+          )) +
       '</form>',
   );
 }
@@ -1800,6 +1925,26 @@ async function handle(a, id) {
     $('#scope').focus();
     return;
   }
+  if (a === 'agentWizard') return agentWizard();
+  if (a === 'workspaceCheck') return agentWizard(id, 'check');
+  if (a === 'workspaceInstall') return agentWizard(id, 'install');
+  if (a === 'workspaceRemove') return agentWizard(id, 'remove');
+  if (a === 'copyWorkspace') {
+    try {
+      await navigator.clipboard.writeText($('#workspacePath').textContent);
+      toast('目录已复制');
+    } catch {
+      toast('请手动复制上方目录');
+    }
+    return;
+  }
+  if (a === 'licenseStatus') return licensePanel(await api('license', { action: 'status' }));
+  if (a === 'licenseRequest') {
+    const target = $('#licenseCode');
+    const r = await api('license', { action: 'request', ack: true });
+    if (target.isConnected) target.textContent = r.install;
+    return;
+  }
   if (a === 'copyPrompt') {
     try {
       await navigator.clipboard.writeText($('#agentPrompt').textContent);
@@ -1815,7 +1960,9 @@ async function handle(a, id) {
     dialog(
       '本机数据保护',
       notice(r.note, 'warn') +
-        '<p>资料目录已由 EFS 加密　' +
+        '<p>当前卷支持 EFS　' +
+        state(r.efs_supported) +
+        '</p><p>资料目录已由 EFS 加密　' +
         state(r.directory_encrypted) +
         '</p><p>当前索引已由 EFS 加密　' +
         state(r.index_encrypted) +
@@ -2136,6 +2283,11 @@ function setScope(f) {
 async function formAction(form) {
   const f = Object.fromEntries(new FormData(form));
   for (const x of form.querySelectorAll('input[type=checkbox]')) f[x.name] = x.checked;
+  if (form.id === 'licenseForm') {
+    const result = await api('license', { ...f, action: 'activate' });
+    form.reset();
+    return licensePanel(result);
+  }
   if (form.id === 'filters') return applyFilters();
   if (form.id === 'channelFilters') {
     channelState = { ...f, priority: lines(f.priority.replace(/[,，、]/g, '\n')) };
@@ -2265,6 +2417,7 @@ async function formAction(form) {
     await api('control', {
       ix: j.id,
       command: 'approve',
+      review_id: j.review_id,
       provider: j.provider,
       cost: j.cost,
       count: j.stats.quoted,
@@ -2296,6 +2449,10 @@ document.addEventListener('submit', (ev) => {
 });
 document.addEventListener('change', (ev) => {
   const t = ev.target;
+  if (t.id === 'agentClient') {
+    agentWizard(t.value).catch(error);
+    return;
+  }
   if (t.id === 'wechatWindow') {
     $('#choices [name=readOk]').checked = false;
     return;

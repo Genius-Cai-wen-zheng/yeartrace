@@ -57,7 +57,9 @@ class Queue(unittest.TestCase):
         return p.start()
 
     def approve(self, ix, **opts):
-        r = self.job(ix)
+        with db.connect(self.home) as c:
+            page = jobs.items(c, ix, state="quoted")
+        r = page["job"]
         return jobs.action(
             self.home,
             ix,
@@ -69,6 +71,7 @@ class Queue(unittest.TestCase):
                     "provider": "tencent",
                     "cap": r["cost"],
                     "consent": True,
+                    "review_id": page["review_id"],
                 }
                 | opts
             ),

@@ -49,6 +49,17 @@ class _Route:
     price_url: str
     hourly: bool = False
     max_seconds: int = 60
+    path: str = "/"
+    version: str = ""
+    region: str = ""
+
+    def fingerprint(self, *, billing=True):
+        # Update this protocol revision if media preparation or adapter semantics
+        # change. A price-only change invalidates consent but not a prior result.
+        identity = [1, self.host, self.path, self.engine, self.version, self.region]
+        if billing:
+            identity.extend([self.price, self.hourly, self.max_seconds])
+        return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
 
 
 # Identifiers are also used by Windows DPAPI. Never accept endpoints from input.
@@ -92,30 +103,36 @@ _ROUTES = {
         "asr.tencentcloudapi.com",
         "0.0032",
         "https://cloud.tencent.com/document/product/1093/35686",
+        version="2019-06-14",
     ),
     ("tencent", _OCR): _Route(
         "GeneralBasicOCR",
         "ocr.tencentcloudapi.com",
         "0.15",
         "https://cloud.tencent.com/document/product/866/17619",
+        version="2018-11-19",
+        region="ap-guangzhou",
     ),
     ("baidu", _OCR): _Route(
         "general_basic",
         "aip.baidubce.com",
         "0.0050",
         "https://ai.baidu.com/ai-doc/OCR/9k3h7xuv6",
+        path="/rest/2.0/ocr/v1/general_basic",
     ),
     ("aliyunasr", _ASR): _Route(
         "NLS /stream/v1/asr",
         "nls-gateway-cn-shanghai.aliyuncs.com",
         "0.0035",
         "https://help.aliyun.com/zh/isi/getting-started/billing-10",
+        path="/stream/v1/asr",
     ),
     ("aliyun", _OCR): _Route(
         "RecognizeGeneral",
         "ocr-api.cn-hangzhou.aliyuncs.com",
         "0.0825",
         "https://help.aliyun.com/zh/ocr/product-overview/pay-as-you-go",
+        version="2021-07-07",
     ),
     ("volcengine", _ASR): _Route(
         "volc.bigasr.auc_turbo",
@@ -124,8 +141,16 @@ _ROUTES = {
         "https://www.volcengine.com/docs/6561/1359370",
         hourly=True,
         max_seconds=600,
+        path="/api/v3/auc/bigmodel/recognize/flash",
     ),
 }
+
+
+def route_id(provider: str, kind: str, *, billing=True) -> str:
+    route = _ROUTES.get((provider, kind))
+    if route is None:
+        raise ValueError("所选服务不再支持此种识别，请重新选择。")
+    return route.fingerprint(billing=billing)
 
 
 def catalog() -> dict:
@@ -232,6 +257,7 @@ def _estimate(item: _Snapshot) -> dict:
         "upload_bytes": len(item.data),
         "description": f"{route.engine} · {route.price} 元/{unit}，单项预留 {fen} 分，未扣免费额度。",
         "host": route.host,
+        "route_id": route.fingerprint(),
         "price_url": route.price_url,
         "price_date": _PRICE_DATE,
     }
@@ -262,7 +288,6 @@ def _tencent(item, keys):
     host, action = item.route.host, item.route.engine
     service = host.split(".")[0]
     if service == _ASR:
-        version = "2019-06-14"
         payload = {
             "SourceType": 1,
             "VoiceFormat": "wav",
@@ -271,14 +296,13 @@ def _tencent(item, keys):
             "EngSerViceType": "16k_zh" if item.rate == 16000 else "8k_zh",
         }
     else:
-        version = "2018-11-19"
         payload = {"ImageBase64": _b64(item.data)}
     body = _json(payload)
     stamp = int(time.time())
     date = datetime.fromtimestamp(stamp, UTC).strftime("%Y-%m-%d")
     signed = "content-type;host;x-tc-action"
     canonical = f"content-type:{_JSON}\nhost:{host}\nx-tc-action:{action.lower()}\n"
-    request = f"POST\n/\n\n{canonical}\n{signed}\n{_sha(body)}"
+    request = f"POST\n{item.route.path}\n\n{canonical}\n{signed}\n{_sha(body)}"
     scope = f"{date}/{service}/tc3_request"
     to_sign = f"TC3-HMAC-SHA256\n{stamp}\n{scope}\n{_sha(request.encode())}"
     date_key = _mac(("TC3" + keys["secret_key"]).encode(), date)
@@ -287,14 +311,14 @@ def _tencent(item, keys):
         "Content-Type": _JSON,
         "Host": host,
         "X-TC-Action": action,
-        "X-TC-Version": version,
+        "X-TC-Version": item.route.version,
         "X-TC-Timestamp": str(stamp),
         "Authorization": f"TC3-HMAC-SHA256 Credential={keys['secret_id']}/{scope}, "
         f"SignedHeaders={signed}, Signature={_mac(signing_key, to_sign).hex()}",
     }
-    if service == _OCR:
-        headers["X-TC-Region"] = "ap-guangzhou"
-    return "/", headers, body
+    if item.route.region:
+        headers["X-TC-Region"] = item.route.region
+    return item.route.path, headers, body
 
 
 def _aliyun(item, keys):
@@ -304,27 +328,27 @@ def _aliyun(item, keys):
     headers = {
         "host": item.route.host,
         "content-type": _OCTET,
-        "x-acs-action": "RecognizeGeneral",
-        "x-acs-version": "2021-07-07",
+        "x-acs-action": item.route.engine,
+        "x-acs-version": item.route.version,
         "x-acs-date": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "x-acs-content-sha256": digest,
         "x-acs-signature-nonce": str(uuid.uuid4()),
     }
     signed = ";".join(sorted(headers))
     canonical = "".join(f"{name}:{headers[name]}\n" for name in sorted(headers))
-    request = f"POST\n/\n\n{canonical}\n{signed}\n{digest}"
+    request = f"POST\n{item.route.path}\n\n{canonical}\n{signed}\n{digest}"
     to_sign = "ACS3-HMAC-SHA256\n" + _sha(request.encode("utf-8"))
     signature = _mac(keys["access_key_secret"].encode(), to_sign).hex()
     headers["Authorization"] = (
         f"ACS3-HMAC-SHA256 Credential={keys['access_key_id']},SignedHeaders={signed},Signature={signature}"
     )
-    return "/", headers, body
+    return item.route.path, headers, body
 
 
 def _aliyunasr(item, keys):
     query = urlencode({"appkey": keys["app_key"], "format": "wav", "sample_rate": item.rate})
     return (
-        "/stream/v1/asr?" + query,
+        item.route.path + "?" + query,
         {"Content-Type": _OCTET, "X-NLS-Token": keys["nls_token"]},
         item.data,
     )
@@ -332,7 +356,7 @@ def _aliyunasr(item, keys):
 
 def _baidu(item, keys):
     return (
-        "/rest/2.0/ocr/v1/general_basic",
+        item.route.path,
         {
             "Content-Type": "application/x-www-form-urlencoded",
             "Authorization": "Bearer " + keys["api_key"],
@@ -346,7 +370,7 @@ def _volcengine(item, keys):
     # per-request pseudonym so the audio body contains no API key or device ID.
     request_id = str(uuid.uuid4())
     return (
-        "/api/v3/auc/bigmodel/recognize/flash",
+        item.route.path,
         {
             "Content-Type": _JSON,
             "X-Api-Key": keys["api_key"],

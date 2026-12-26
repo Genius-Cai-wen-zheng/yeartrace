@@ -73,7 +73,7 @@ foreach ($v in '1.30.0','2.4.1') {
 
 ### 浏览器测试与固定版本
 
-独立工作流 `.github/workflows/browser.yml` 在推送、拉取请求和手动运行时使用 Ubuntu 24.04 与 Windows Server 2025 x64，分别以 1366、390 像素宽度运行四个脚本。检出与 Python 配置沿用 Windows 主工作流的固定版本 `actions/checkout` 7.0.1 和 `actions/setup-python` 7.1.0，按完整提交 SHA 引用，只读仓库内容。工作流不需要 WorkBuddy 登录、服务凭据、真实资料或生产模型，也不上传网页、日志包和数据库。
+独立工作流 `.github/workflows/browser.yml` 在推送、拉取请求和手动运行时使用 Ubuntu 24.04 与 Windows Server 2025 x64，分别以 1366、390 像素宽度运行七个脚本。检出与 Python 配置沿用 Windows 主工作流的固定版本 `actions/checkout` 7.0.1 和 `actions/setup-python` 7.1.0，按完整提交 SHA 引用，只读仓库内容。工作流不需要 WorkBuddy 登录、服务凭据、真实资料或生产模型，也不上传网页、日志包和数据库。
 
 | 测试输入 | 来源与锁定方式 |
 | --- | --- |
@@ -82,7 +82,7 @@ foreach ($v in '1.30.0','2.4.1') {
 | 无界面浏览器 | 按 [Playwright 浏览器文档](https://playwright.dev/python/docs/browsers) 和 [CI 指南](https://playwright.dev/python/docs/ci)，从 Playwright 的官方分发源安装。1.66.1 的浏览器清单指定 Chrome Headless Shell 161.0.8219.4，修订号 1260，附带 FFmpeg 工具修订号 1013。浏览器版本由该包清单确定，不沿用 Python wheel 哈希，也不打入年迹安装包 |
 | 两个 MCP SDK | Windows 工作流中单独的可选任务使用 PyPI 的 [mcp 1.30.0](https://pypi.org/project/mcp/1.30.0/) 和 [mcp 2.4.1](https://pypi.org/project/mcp/2.4.1/)。只固定 SDK 主包具体版本，间接依赖随解析结果变化，均不作为运行时依赖 |
 
-四个脚本使用独立临时资料库和合成材料。浏览器仅访问测试服务器，云识别脚本在传输边界截获请求，禁止外部连接。Windows 以外用内存替身模拟 DPAPI。仅准备环境时需要联网。可在 Windows x64 的 Python 3.12 虚拟环境从源码根目录复现。
+七个脚本使用独立临时资料库和合成材料。工作区向导测试将客户端根目录固定到临时目录，仅启用网页上的 Windows 功能入口，不触碰真实用户配置。可见窗口摘录测试以模拟标题和文本替代 Windows 窗口列表与读取接口，没有接触实际微信。浏览器仅访问测试服务器，云识别脚本在传输边界截获请求，禁止外部连接。Windows 以外用内存替身模拟 DPAPI。仅准备环境时需要联网。可在 Windows x64 的 Python 3.12 虚拟环境从源码根目录复现。
 
 ```powershell
 python -m pip install --require-hashes --only-binary=:all: -r tests/browser-requirements.txt
@@ -92,6 +92,9 @@ foreach ($width in 1366,390) {
     python tests/browser_intake.py --chromium bundled --width $width
     python tests/browser_cloud.py --chromium bundled --width $width
     python tests/browser_review.py --chromium bundled --width $width
+    python tests/browser_channels.py --chromium bundled --width $width
+    python tests/browser_visible.py --chromium bundled --width $width
+    python tests/browser_agents.py --chromium bundled --width $width
 }
 ```
 
@@ -107,17 +110,20 @@ Linux 主机首次安装浏览器可能需要加 `--with-deps` 获取系统依�
 
 ## 验证状态
 
-以下 GitHub Actions 记录均对应首次提交 `e030517`。后续代码、手工生成的分发包和其他提交应按各自的验收记录判断。
+以下 GitHub Actions 记录按提交区分，前三项对应 `e030517`。其他提交和手工生成的分发包需检查各自的验收记录。
 
 | 运行 | 可复核的结果 |
 | --- | --- |
 | [浏览器回归 51924748222](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51924748222) | Windows Server 2025 和 Ubuntu 24.04 两个作业均通过。每个平台运行四个合成数据脚本、两种宽度，含真实网页交互和模拟收费请求。Windows 凭据环节使用当前测试用户的 DPAPI，没有向服务商发出请求 |
-| [Windows 验证 51924790292](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51924790292) | Windows Server 2025 上两个可选 SDK 作业分别使用 mcp 1.30.0 和 2.4.1，均通过正式 stdio 子进程的五工具发现、全新库未授权状态和拒绝读取。两版客户端均使用源码入口，不依赖 WorkBuddy 登录 |
+| [Windows 验证 51924790292](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51924790292) | Windows Server 2025 上两个可选 SDK 作业分别使用 mcp 1.30.0 和 2.4.1，均通过当时版本正式 stdio 子进程的五工具发现、全新库未授权状态和拒绝读取。当时尚无第六个会话目录工具。两版客户端均使用源码入口，不依赖 WorkBuddy 登录 |
 | [同轮安装作业 160540493932](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51924790292/job/160540493932) | 构建与 PowerShell 5.1 引导校验通过。原生安装、文档处理、MCP、恢复和移除的组合验收步骤失败，上传产物步骤跳过。这一轮整体失败，不能据其中的 SDK 成功判断安装通过 |
+| `6c333a6` [安装作业 160544094348](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51925920077/job/160544094348) | EXE、ZIP 原生安装回归和上传通过。此版本早于新增会话目录和多客户端工作区 |
+| `1d42632` [浏览器回归 51927311587](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51927311587) | Windows Server 2025 与 Ubuntu 24.04 均通过六个脚本、两种宽度，增加会话筛选和模拟可见窗口摘录。此轮尚无客户端配置向导脚本 |
+| `1d42632` [Windows 验证 51927311511](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51927311511) | 两个 Windows 作业和一个 Ubuntu 作业通过离线测试。安装综合验收步骤失败，未上传产物。两项可选验证跳过 |
 
 | 层次 | 本次结果 |
 | --- | --- |
-| 实际运行 | Linux、Python 3.12 的正式 CLI 子进程已通过 [MCP Python SDK 1.30.0](https://pypi.org/project/mcp/1.30.0/) 与 [2.4.1](https://pypi.org/project/mcp/2.4.1/) 的工具发现、空库状态和未授权拒绝测试。技能 YAML 经解析，工具输入定义经 JSON Schema 2020-12 检查。Linux 的独立 Python 3.12.14 环境按上述哈希安装，使用 Chrome Headless Shell 161.0.8219.4 在 1366 和 390 像素宽度跑完全部 8 次测试。覆盖选择导入、粘贴复核、临时授权、提交候选、编辑确认、按日与项目筛选、项目里程碑、合并证据、排除与恢复、导出、撤销及退出。Windows 浏览器的运行结果见上方托管 CI 记录 |
+| 实际运行 | Linux、Python 3.12 的正式 CLI 子进程已通过 [MCP Python SDK 1.30.0](https://pypi.org/project/mcp/1.30.0/) 与 [2.4.1](https://pypi.org/project/mcp/2.4.1/) 的工具发现、空库状态和未授权拒绝测试。技能 YAML 经解析，工具输入定义经 JSON Schema 2020-12 检查。Linux 的独立 Python 3.12.14 环境按上述哈希安装，使用 Chrome Headless Shell 161.0.8219.4 在 1366 和 390 像素宽度跑完全部 14 次测试。覆盖客户端工作区向导、选择导入、粘贴复核、模拟窗口摘录、匿名会话目录、按编号限选会话、临时授权、提交候选、编辑确认、按日与项目筛选、项目里程碑、合并证据、排除与恢复、导出、撤销及退出。Windows 浏览器的运行结果见上方托管 CI 记录 |
 | 模拟与兼容层 | 合成 SQLite 样本验证时间和范围、授权撤销、重复证据预算、候选到本人确认、取消通知及畸形消息恢复。Wine 10 下 Windows 嵌入式 Python 3.13.17 与 3.14.11 执行协议和 DPAPI 用例。以测试时源码另建离线 ZIP 在独立 Wine 目录执行安装，使用生成的 `.workbuddy/mcp.json` 中的命令与参数，两个版本的官方 SDK 均通过发现、状态和未授权拒绝。已在 Wine 使用安装后的 `YearTrace.cmd web --demo --no-browser` 核对服务启动、重复启动复用和退出清理。在 Linux 用合成浏览器接收年迹的打开请求，确认网页令牌未进入 MCP 回复。合成图片模拟报价、预算拒绝、批准、缓存、取消和删除凭据，未接触服务商。Wine 未实际创建测试符号链接，相关真实链接检查在 Linux 通过，Windows 重解析属性另用模拟测试 |
 | 已实现、待真机 | Windows 10/11 上 WorkBuddy 读取配置、首次信任、技能 ZIP 导入、真实启动与退出、企业沙箱限制、跨账号隔离操作、所选模型的阶段遵守度、Office 交付质量。须在普通 Windows 10/11 用户配置下再检查 DPAPI、凭据迁移与账号切换。没有据兼容层或 SDK 成功推断这些场景已通过 |
 | 未实现或缺乏依据 | 从任意 Git 链接全自动无人值守安装、自动选择或探测当前模型、其它宿主的专用插件、年迹自身的远程 MCP 传输、由年迹直接调用大模型或代替用户授权。没有发布至官方技能市场 |

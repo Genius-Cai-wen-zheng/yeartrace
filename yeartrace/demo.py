@@ -241,3 +241,32 @@ def create(home):
                     "evidence": refs,
                 },
             )
+        # Leave a few clues unattached to any fact so the owner can practise
+        # selecting conversations without assigning fictional accomplishments.
+        for n, (date, chat, mode, body) in enumerate(
+            (
+                ("03-17", "周主管", "private", "汇报时请分开列计划与交付，附上可核对的证据。"),
+                ("07-02", "周主管", "private", "今天的试点先收集反馈，暂未确认正式上线。"),
+                ("11-26", "周主管", "private", "复盘材料下周评审，具体时间待通知。"),
+                ("08-14", "家庭群", "group", "这周末一起去公园走走。"),
+                ("09-05", "林舟", "private", "培训议程我来确认，课件需要再核对。"),
+            ),
+            len(ROWS) + 1,
+        ):
+            save_evidence(
+                c,
+                {
+                    "kind": "chat",
+                    "source": "演示资料 / 合成聊天.jsonl",
+                    "locator": str(n),
+                    "signature": str(n),
+                    "stamp": f"{YEAR}-{date} 14:10:00",
+                    "chat": chat,
+                    "sender": chat if mode == "private" else "家人",
+                    "recipient": "我" if mode == "private" else chat,
+                    "title": chat + " · 待核对的片段",
+                    "body": body,
+                    "subtype": "文本",
+                    "meta": dump({"row": n, "mode": mode, "chat_id": "demo-" + chat}),
+                },
+            )
