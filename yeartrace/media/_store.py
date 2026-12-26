@@ -6,6 +6,7 @@ import contextlib
 import ctypes
 import hashlib
 import http.client
+import json
 import os
 import platform
 import re
@@ -38,6 +39,15 @@ _NEEDS = {
     "whisper": ("audio", "whisper"),
     "cuda": ("audio", "cuda"),
     "all": ("audio", "ocr", "asr"),
+}
+CUDA_LICENSE = "https://docs.nvidia.com/cuda/archive/11.8.0/eula/index.html"
+# The Windows whisper.cpp CUDA archive requires cuBLAS but does not include it.
+# Keep only the two runtime DLLs next to the CLI, never search the user's PATH.
+_CUBLAS_ROOT = "libcublas-windows-x86_64-11.11.3.6-archive/"
+_CUBLAS_FILES = {
+    _CUBLAS_ROOT + "LICENSE": "NVIDIA-CUDA-LICENSE.txt",
+    _CUBLAS_ROOT + "bin/cublas64_11.dll": "Release/cublas64_11.dll",
+    _CUBLAS_ROOT + "bin/cublasLt64_11.dll": "Release/cublasLt64_11.dll",
 }
 
 
@@ -149,10 +159,11 @@ def _directory(base: Path, name: str, group) -> Path:
     return base / f"{name}-{group[0][:12]}"
 
 
-def _tree(path: Path) -> str:
+def _tree(path: Path, component: str = "") -> str:
     """Include every extracted file. Reject hidden import paths and reparse points."""
     entries = []
-    remaining = 850_000_000
+    # Only the two independently pinned CUDA runtime archives need more space.
+    remaining = 1_350_000_000 if component == "cuda" else 850_000_000
     pending = [path]
     count = 0
     while pending:
@@ -179,9 +190,9 @@ def _tree(path: Path) -> str:
     return checksum.hexdigest()
 
 
-def _ready(path, expected) -> bool:
+def _ready(path, expected, component) -> bool:
     try:
-        return _safe_dir(path) and _tree(path) == expected
+        return _safe_dir(path) and _tree(path, component) == expected
     except (OSError, PackageError):
         return False
 
@@ -307,6 +318,17 @@ def _unpack(archive: Path, key: str, directory: Path) -> None:
                 and not name.endswith(".dll")
             ):
                 continue
+            if key == "whisper" and parts[-1] in {
+                "cudart32_110.dll",
+                "cuinj64_118.dll",
+                "SDL2.dll",
+                "parakeet.dll",
+            }:
+                continue
+            if key == "cublas":
+                if name not in _CUBLAS_FILES:
+                    continue
+                parts = PurePosixPath(_CUBLAS_FILES[name]).parts
             target = directory.joinpath(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             with z.open(member) as source, target.open("xb") as output:
@@ -316,7 +338,7 @@ def _unpack(archive: Path, key: str, directory: Path) -> None:
 def _materialize(base: Path, name, group, cache: Path, offline: bool):
     digest, assets = group
     target = _directory(base, name, group)
-    if _ready(target, digest):
+    if _ready(target, digest, name):
         return
     _safe_dir(base, create=True)
     with tempfile.TemporaryDirectory(dir=base, prefix=".install-") as scratch:
@@ -324,7 +346,7 @@ def _materialize(base: Path, name, group, cache: Path, offline: bool):
         pending.mkdir()
         for key in assets:
             _unpack(cache_asset(cache, key, offline=offline), key, pending)
-        if _tree(pending) != digest:
+        if _tree(pending, name) != digest:
             raise PackageError("解压后内容与锁定版本不符，已拒绝安装。")
         # Never destroy unknown content. Quarantine a stale directory only
         # after the replacement has been downloaded and fully verified.
@@ -352,6 +374,19 @@ def select_groups(component, hw):
     return _NEEDS[component]
 
 
+def cuda_revision() -> str:
+    """A queued consent covers one platform, license and exact GPU download set."""
+    target = _target()
+    groups = GROUPS.get(target, {})
+    manifest = [target, CUDA_LICENSE]
+    for name in _NEEDS["cuda"]:
+        if name not in groups:
+            raise ValueError("当前平台没有可用的 CUDA 组件，请使用 CPU。")
+        tree, assets = groups[name]
+        manifest.append([name, tree, [(key, *ASSETS[key]) for key in assets]])
+    return hashlib.sha256(json.dumps(manifest, separators=(",", ":")).encode()).hexdigest()
+
+
 def verified_paths(model_dir: Path, component: str) -> dict:
     """Verify prior to every isolated child launch, even when status was checked."""
     definitions = GROUPS.get(_target(), {})
@@ -361,7 +396,7 @@ def verified_paths(model_dir: Path, component: str) -> dict:
             raise PackageError("当前平台没有此组件的固定版本，请使用 Windows x64 安装包。")
         group = definitions[name]
         path = _directory(Path(model_dir), name, group)
-        if not _ready(path, group[0]):
+        if not _ready(path, group[0], name):
             raise PackageError(
                 f"本地 {name} 未安装或校验失败，请运行 models install --component {component}。"
             )
@@ -373,7 +408,7 @@ def status(model_dir: Path) -> dict:
     hw = hardware()
     groups = GROUPS.get(hw["platform"], {})
     ready = {
-        name: _ready(_directory(Path(model_dir), name, group), group[0])
+        name: _ready(_directory(Path(model_dir), name, group), group[0], name)
         for name, group in groups.items()
     }
     result = {"hardware": hw}
@@ -396,6 +431,8 @@ def status(model_dir: Path) -> dict:
             "reason": reason,
             "download_bytes": size if supported else 0,
         }
+        if component == "cuda" and supported:
+            result[component]["license_url"] = CUDA_LICENSE
     return result
 
 

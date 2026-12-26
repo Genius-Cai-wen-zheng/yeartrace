@@ -30,11 +30,17 @@ YearTrace.cmd jobs
 | `asr` | 58.6 MB | Vosk 简体中文小模型，含解码器，`--device cpu` |
 | `ocr` | 37.9 MB | Tesseract 简体中文和英文，使用 CPU |
 | `whisper` | 68.6 MB | 备用中文语音引擎 whisper.cpp，含解码器，`--device whisper` |
-| `cuda` | 329.8 MB | whisper.cpp CUDA 11.8 版，含解码器，`--device cuda` |
+| `cuda` | 750.7 MB | whisper.cpp CUDA 11.8 版，含解码器和 NVIDIA cuBLAS，`--device cuda` |
 
 下载量按 Windows CPython 3.14 x64、十进制 MB 计算。已缓存的同一文件会复用。标准组合在本次解压试验中约 196 MiB，另需下载缓存和临时解压空间，建议预留 500 MB 以上。CUDA 另需显卡驱动和更多空间。`models status` 报告硬件和文件校验状态，不能保证本机的指令集、显卡、驱动及运行库均可用。
 
-可选的第二种 CPU 识别引擎适合对比少量听不清的录音。先安装 `whisper`，再对小批量语音执行 `YearTrace.cmd recognize --kind asr --device whisper --year 2026 --repeat --limit 3`。此模型仅执行本地语音识别，未接入任何语言模型 API。CUDA 路径需主动安装并选择，仅在程序日志能确认使用 CUDA 时才接受结果。没有实机验证的 GPU 请先用一条合成样本检查，失败可改用 CPU。
+可选的第二种 CPU 识别引擎适合对比少量听不清的录音。先安装 `whisper`，再对小批量语音执行 `YearTrace.cmd recognize --kind asr --device whisper --year 2026 --repeat --limit 3`。此模型仅执行本地语音识别，未接入任何语言模型 API。
+
+**仅在有兼容 NVIDIA 显卡和驱动时考虑 CUDA。** 先查看 [CUDA 11.8 许可](https://docs.nvidia.com/cuda/archive/11.8.0/eula/index.html)并确认符合组织规定。只有明确选择 `cuda` 才会下载，`auto` 和 `all` 都不含 GPU 组件。安装命令为 `YearTrace.cmd models install --component cuda`。首次下载约 750.7 MB，解压后 GPU 目录约 1.29 GB，另需缓存和安装空间，建议预留 3 GB。已安装上一版的用户需重新准备缓存并安装新版组件。年迹不更改系统 PATH，不安装显卡驱动。
+
+网页确认的 CUDA 下载任务只覆盖当前平台、固定许可链接和本次组件清单。旧版排队任务没有对应确认，或升级后地址、摘要、大小或许可链接有变化时，执行、恢复和重试都会停止。请到「语音与图片」核对新清单并重新创建任务。
+
+先运行下一节的 `--component cuda` 合成样本自检，再选择 `--device cuda` 处理少量语音。硬件检测只检查 Windows 系统目录中的驱动文件，实际运行还要从识别器日志确认 CUDA 后端已启用。此项尚未完成独显实测，失败时可另装 `asr` 并改选 `--device cpu`。缺少 GPU 不影响常规 CPU 处理。
 
 ## 双击检查识别组件
 
@@ -99,7 +105,10 @@ python models/offline.py install --target windows-cp314 --component all --cache-
 | [tesserocr](https://github.com/sirfz/tesserocr) | 2.13.0 MIT | Python 绑定，Windows wheel 附带 `.wheel-licenses`，含 VC 运行库等单独条款 |
 | [Tesseract](https://github.com/tesseract-ocr/tesseract)、[Leptonica](https://github.com/DanBloomberg/leptonica) | 5.5.4 Apache-2.0、1.87.0 BSD-2-Clause | 上述 wheel 实际报告的原生版本。直接传灰度像素，避免依赖系统命令 |
 | [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd) | `87416418657359cb625c412a48b6e1d6d41c29bd`，Apache-2.0 | 轻量简体中文和英文模型 |
-| [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2)、[Whisper](https://github.com/openai/whisper) | v1.9.2 MIT、base Q5_1 权重 `5359861c739e955e79d9a303bcbc70fb988958b1`，MIT | 只运行本地 CLI，Windows CPU 和 CUDA 使用不同发行压缩包。GPU 包还受 [NVIDIA CUDA 许可条款](https://docs.nvidia.com/cuda/eula/index.html) 约束 |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2)、[Whisper](https://github.com/openai/whisper) | v1.9.2 MIT、[base Q5_1 权重说明](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/README.md)所对应版本 `5359861c739e955e79d9a303bcbc70fb988958b1`，MIT | 只运行本地 CLI，Windows CPU 和 CUDA 使用不同发行压缩包 |
+| [NVIDIA CUDA Toolkit 11.8](https://developer.nvidia.com/cuda-11-8-0-download-archive)、[cuBLAS 11.11.3.6](https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-11.11.3.6-archive.zip) | 厂商专有许可，见 [11.8 EULA](https://docs.nvidia.com/cuda/archive/11.8.0/eula/index.html)及安装后组件目录的 `NVIDIA-CUDA-LICENSE.txt` | 仅用于 Windows CUDA 版。在 [NVIDIA 官方清单](https://developer.download.nvidia.com/compute/cuda/redist/redistrib_11.8.0.json)核对下载大小及摘要 |
+
+上游 Windows GPU 发行包的 `ggml-cuda.dll` 依赖 `cublas64_11.dll`，后者还需 `cublasLt64_11.dll`。两者在 NVIDIA 单独提供的归档中。年迹仅从该归档提取两个 DLL 及许可，运行库与 `whisper-cli.exe` 同目录，使用前校验整个目录。原始下载缓存可能包含未安装的程序和不同条款的文件，不能仅依据主项目许可证对外打包。详见[可选原生组件分发核对](dependencies.md#离线缓存与二次分发)。
 
 模型直链和原生程序来自以下上游。国内网络可能无法直接访问部分站点，可在合规的联网环境预下载后按上述离线流程复制。不要自行替换同名模型或禁用 TLS 校验。
 
@@ -118,6 +127,8 @@ python models/offline.py install --target windows-cp314 --component all --cache-
 已在 Linux x64 CPython 3.12 及 Wine 10 中的 Windows x64 CPython 3.12.10、3.13.17、3.14.11 运行原生 CPU 推理，含中文 OCR 两档、合成 WAV、微信风格 SILK、Whisper CPU、离线预下载与安装。用例见[合成材料说明](../tests/test_media_fixtures/README.md)。Tesseract 和 Vosk 在这组样本上识别出“工作报告”，Whisper 量化小模型出现过“年度”误字，另一个 Vosk 样本将“今天”听成“明天”。样本少且环境安静，不能作为识别率或速度承诺。
 
 实际验证还覆盖了 Wine 中的 Windows 安装版双击自检、含中文和空格的模型目录，以及两种环境中的任务入队、重复文件去重、缓存命中和本地报价停在待确认状态。
+
+另在 Wine 10 用 Windows CPython 3.14.11 基础包和已校验的完整上游缓存，断网安装 `cuda`、`all`、`whisper`。解压及目录摘要一致，四项 CPU 自检通过，CUDA 自检在未检出驱动时跳过。这个结果验证了离线安装和缺少驱动时的行为，未验证 GPU 推理、速度或显存。
 
 源码中的 `tests/test_media_pipeline.py` 在临时资料库导入合成的 WAV、同内容副本、SILK 和 PNG。三次原生识别完成后，本地按“工作报告”可检索四份文件。识别前已授权给 MCP 的记录随内容更新从四条降至一条、再降至零条，重新授权后才能检索到新增文字。重复执行时直接命中三条缓存。测试只把模型查找位置指向已安装的目录，不下载模型、不加载凭据、不使用个人资料。
 

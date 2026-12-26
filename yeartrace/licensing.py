@@ -26,10 +26,19 @@ _BROKEN = "无法核验原有的授权文件，请使用原 Windows 账户和资
 _INVALID = "未能核验凭证，请核对版本、安装码与完整的授权内容。"
 
 
+class _MalformedEnvelope(ValueError):
+    """Unmistakably not a protected record, even before Windows decrypts it."""
+
+
 def _paths(home: Path, create=False):
     root = protection._local_path(Path(home) / "licensing")
     if create:
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for part in (*reversed(root.parents), root):
+            try:
+                protection._inspect(part, directory=True)
+            except FileNotFoundError:
+                part.mkdir(mode=0o700, exist_ok=True)
+                protection._inspect(part, directory=True)
     protection._check_directory(root)
     return root / "installation.dpapi", root / "receipt.dpapi"
 
@@ -43,7 +52,12 @@ def _read(path: Path, prefix: bytes):
         data = stream.read(16385)
     if len(data) != info.st_size:
         raise ValueError(_BROKEN)
-    raw = protection.unseal_local(data)
+    try:
+        raw = protection.unseal_local(data)
+    except ValueError as exc:
+        if not data.startswith(protection._LOCAL):
+            raise _MalformedEnvelope(_BROKEN) from exc
+        raise
     if not raw.startswith(prefix):
         raise ValueError(_BROKEN)
     return raw[len(prefix) :].decode("ascii")
@@ -212,10 +226,15 @@ def activate(home, token):
                 if old_token == token:
                     return effective
                 previous = _verify(installation, old_token)
-            except (OSError, ValueError):
-                # A corrupt protected file may be repaired from an independently
-                # validated receipt. No revision can be recovered from it.
+            except (FileNotFoundError, _MalformedEnvelope):
+                # Only a missing file or a clearly invalid container permits
+                # recovery without a prior version. A transient lock, DPAPI
+                # failure or verifier timeout must preserve the original.
                 previous = None
+            except (OSError, ValueError):
+                raise ValueError(
+                    "无法核验原凭证，已保留现有记录。请检查文件占用、账户和程序完整性。"
+                ) from None
             if previous and result["revision"] <= previous["revision"]:
                 raise ValueError("凭证版本未更新，已保留本机较新的记录。")
             if effective["state"] == "expired":

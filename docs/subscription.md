@@ -50,8 +50,8 @@ $yt = Join-Path $env:LOCALAPPDATA 'YearTrace\YearTrace.cmd'
 
 调用顺序如下。实际网关凭据和私钥只能出现在商家控制的后台。
 
-1. 维护自有目录，创建唯一订单并留存独立的续费选择证明。调用 `Ledger.Create` 获取支付渠道引用。未开通支付时保持空目录。渠道接入后，用户需看到完整的价格、周期和取消条件再确认。
-2. 用 `Ledger.Query` 或 `Ledger.Webhook` 核实结算状态。校验用户、商户、订单、金额、币种、周期产品及单调递增版本。仅当调用没有错误时才可签发。按安装码和修订号持久化唯一凭证，重复取件必须交付原凭证。
+1. 方案代号会出现在明文凭证中，使用不含姓名、订单、渠道或价格的固定代号。维护自有目录，创建唯一订单并留存独立的续费选择证明。调用 `Ledger.Create` 获取支付渠道引用。未开通支付时保持空目录。渠道接入后，用户需看到完整的价格、周期和取消条件再确认。
+2. 用 `Ledger.Query` 或 `Ledger.Webhook` 核实结算状态。校验用户、商户、订单、金额、币种、周期产品及单调递增版本。渠道应提供 1 至 2^53−1 的可靠单调递增修订号。仅当调用没有错误时才可签发。一般权益还要在商家可信时钟下通过 `ActiveAt`，撤销则签发 `revoked` 凭证。按安装码和修订号持久化唯一凭证，重复取件必须交付原凭证。
 3. 调用 `issuer.Issue(signer, projection)`。签发程序只接收核实后的权益，不含订单金额、付款账号或任何工作资料。定期状态以商户确认的截止时刻为准，禁止用客户端时钟自行续一个月。
 4. 取消操作必须有用户认证与确认，由 `CancelAtPeriodEnd` 返回渠道核准的新状态。撤销通知须经同样的验证。一个安装对应一条权益历史，换机、改绑和切换订单需要商家实现单独的迁移与审计规则。
 
@@ -62,13 +62,13 @@ $yt = Join-Path $env:LOCALAPPDATA 'YearTrace\YearTrace.cmd'
 ```powershell
 go -C licensing test -count=1 ./...
 go -C licensing vet ./...
-python packaging/build_windows.py --zip-only
+python packaging/build_windows.py --zip-only --out dist-zip
 $env:YEARTRACE_TEST_COMMERCIAL = '1'
 python -m unittest discover -s tests -p test_licensing.py -v
 Remove-Item Env:YEARTRACE_TEST_COMMERCIAL
 ```
 
-`cmd/issuer` 提供离线测试用 `init` 和 `issue` 操作。示例在 `tests/test_licensing.py`，通过 `--commercial-public-key <issuer.pub>` 构建验证版，输出目录应独立于试用包。测试程序用普通权限生成文件形式的测试种子，Windows 的文件权限取决于父目录 ACL。生产签发必须独立建立访问控制、非导出签名服务、恢复及轮换流程。不得将私钥提交仓库、交给聊天助手、放入用户电脑或常规构建 CI。使用生产授权前要独立验证交付清单和 Authenticode 签名。
+`cmd/issuer` 提供离线测试用 `init` 和 `issue` 操作。示例在 `tests/test_licensing.py`，通过 `--commercial-public-key <issuer.pub> --out dist-commercial` 构建验证版，必须使用独立于试用包和默认 dist 的目录。测试程序用普通权限生成文件形式的测试种子，Windows 的文件权限取决于父目录 ACL。生产签发必须独立建立访问控制、非导出签名服务、恢复及轮换流程。不得将私钥提交仓库、交给聊天助手、放入用户电脑或常规构建 CI。使用生产授权前要独立验证交付清单和 Authenticode 签名。
 
 ## 能防什么
 

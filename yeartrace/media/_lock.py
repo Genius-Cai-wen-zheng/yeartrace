@@ -31,6 +31,11 @@ ASSETS = {
         43898754,
         "3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba",
     ),
+    "cublas": (
+        "https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-11.11.3.6-archive.zip",
+        420850025,
+        "67b0934a6359e4ee26fff823c356021589d392c4fd49ca12624f570edc08e2b9",
+    ),
     "eng": (
         "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata",
         4113088,
@@ -178,8 +183,8 @@ GROUPS = {
             ("miniaudio-windows-cp312", "pysilk-mod-windows-cp312", "cffi-windows-cp312"),
         ),
         "cuda": (
-            "7888db40a5cd93a66f20000cfd8745d2cc9b951f5517f31e2052680349fe6043",
-            ("whisper", "ggml"),
+            "6a06fecaab344212408672fade541f5c7bd017767b5adee5676a98282f4694d3",
+            ("whisper", "cublas", "ggml"),
         ),
         "ocr": (
             "180e6590ec8b0fdef48e7b7f0720ee6efef7cd0547f33e974ebabd20e4cc9f36",
@@ -200,8 +205,8 @@ GROUPS = {
             ("miniaudio-windows-cp313", "pysilk-mod-windows-cp313", "cffi-windows-cp313"),
         ),
         "cuda": (
-            "7888db40a5cd93a66f20000cfd8745d2cc9b951f5517f31e2052680349fe6043",
-            ("whisper", "ggml"),
+            "6a06fecaab344212408672fade541f5c7bd017767b5adee5676a98282f4694d3",
+            ("whisper", "cublas", "ggml"),
         ),
         "ocr": (
             "57b8bbf91e63d3a2ac79433d17f69638dad9e3e2dda686b2f065bbd9d9e7b74d",
@@ -222,8 +227,8 @@ GROUPS = {
             ("miniaudio-windows-cp314", "pysilk-mod-windows-cp314", "cffi-windows-cp314"),
         ),
         "cuda": (
-            "7888db40a5cd93a66f20000cfd8745d2cc9b951f5517f31e2052680349fe6043",
-            ("whisper", "ggml"),
+            "6a06fecaab344212408672fade541f5c7bd017767b5adee5676a98282f4694d3",
+            ("whisper", "cublas", "ggml"),
         ),
         "ocr": (
             "69bb625f90434ce5e0709e46581d35d60426285221245ac5f3bf1faf6a2618dc",

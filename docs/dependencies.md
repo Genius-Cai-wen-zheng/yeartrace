@@ -40,10 +40,27 @@ CPython 的官方 [SPDX 物料清单](https://www.python.org/ftp/python/3.14.11/
 | --- | --- |
 | [Vosk API 0.3.45](https://pypi.org/project/vosk/0.3.45/) 和 [vosk-model-small-cn-0.22](https://alphacephei.com/vosk/models) | CPU 中文语音识别。Vosk 与该中文小模型的上游标注为 Apache-2.0。不同语言、大小的其他模型许可可能不同 |
 | [whisper.cpp 1.9.2](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2) 和 [ggml-base-q5_1](https://huggingface.co/ggerganov/whisper.cpp) | 可选第二套 CPU 或 GPU 推理。whisper.cpp、[Whisper 模型](https://github.com/openai/whisper#license)采用 MIT，模型在本地运行，无需模型服务账户。[NVIDIA CUDA 11.8](https://docs.nvidia.com/cuda/archive/11.8.0/eula/index.html)单独适用供应商条款 |
+| [NVIDIA cuBLAS 11.11.3.6](https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-11.11.3.6-archive.zip) | 仅 `cuda` 选择此专有二进制依赖。按 [CUDA 11.8.0 官方物料清单](https://developer.download.nvidia.com/compute/cuda/redist/redistrib_11.8.0.json)固定 420,850,025 字节和 SHA-256 `67b0934a6359e4ee26fff823c356021589d392c4fd49ca12624f570edc08e2b9`。年迹不分发驱动、开发工具或这个压缩包 |
 | [Tesseract](https://github.com/tesseract-ocr/tesseract)、[tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd)、[tesserocr 2.13.0](https://pypi.org/project/tesserocr/2.13.0/) | 简中和英文快速 OCR。引擎和语言数据为 Apache-2.0，Python 封装为 MIT。原生 wheel 内附的图像与运行时库按其各自声明 |
 | [Pillow 13.0.0](https://pypi.org/project/pillow/13.0.0/) | 图片读取与缩小。Python 项目标注 MIT-CMU，底层图像库分别适用原始许可 |
 | [miniaudio 1.73](https://pypi.org/project/miniaudio/1.73/) 和 [CFFI 2.1.1](https://pypi.org/project/cffi/2.1.1/) | 音频解码及绑定。PyPI 项目分别标注 MIT 与 MIT-0 |
 | [pysilk-mod 1.7.0](https://pypi.org/project/pysilk-mod/1.7.0/) | 支持可独立读取的 SILK 音频。上游元数据标注 see LICENSE，已核对 Windows cp314 wheel 的复合许可文件，包含 BSD 风格条款与 MIT 声明。不能将该文件概括为单一许可或推断额外专利授权 |
+
+### 离线缓存与二次分发
+
+本次检查了 Windows x64 CPython 3.14 安装 ZIP 和可选组件的上游归档。基础包中的原生程序、DLL 和 Python 扩展来自 `app/runtime`，未发现可选识别的 wheel、语言数据或引擎二进制。包内 `app/notices/sources.json` 的 30 项按需下载记录和四个平台的文件组合、解压目录摘要逐项与锁定清单一致。Windows 版 CPython 3.14 选齐全部引擎需 13 个不同上游文件，日常 `all` 组合只需其中 9 个。
+
+**交付给其他人时使用基础包和下载助手。** 离线缓存用于本人已获许可的设备间转移。缓存保存上游原始压缩包，包含一些年迹不会安装和执行的程序。若计划提供内部镜像、转发缓存、预装或向客户销售带模型的版本，请先逐个核实许可范围、版权及免责声明、对应源码和更换库的要求、专利与供应商合同。以下实物核对以 Windows cp314 为准，其他平台或版本应单独复核。
+
+| 归档 | 需要另行核对的内容 |
+| --- | --- |
+| Vosk | [上游代码许可](https://github.com/alphacep/vosk-api/blob/master/COPYING)为 Apache-2.0，但此 Windows wheel 在元数据中写的是 `License: UNKNOWN`，其中未找到独立的 LICENSE。小模型 ZIP 的 README 只有模型与测试说明，许可依据为上游模型目录的对应条目。除了 `libvosk.dll`，wheel 还带有 `libgcc_s_seh-1.dll`、`libstdc++-6.dll` 和 `libwinpthread-1.dll`。核查 [GCC 运行库条款](https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html)、[例外 3.1](https://github.com/gcc-mirror/gcc/blob/releases/gcc-10/COPYING.RUNTIME)及 [MinGW-w64 winpthreads](https://github.com/mingw-w64/mingw-w64/tree/v8.0.0/mingw-w64-libraries/winpthreads) 的 COPYING。二进制中可见 GCC 10、MinGW-w64 8.0.0 的构建痕迹，未确认所有构建补丁及对应源码 |
+| 音频 | miniaudio wheel 的许可列出 Python 绑定、miniaudio 和 [stb_vorbis](https://github.com/nothings/stb)。CFFI 有独立的 MIT No Attribution 文件。pysilk-mod 的 LICENSE 含 [pybind11](https://github.com/pybind/pybind11)、[ploverlake/silk](https://github.com/ploverlake/silk) 和 [libSilkCodec](https://github.com/KonataDev/libSilkCodec) 等声明。另查 [1.7.0 源码归档](https://files.pythonhosted.org/packages/61/13/2080a4c7ab856a0c432053003a044907f2d2b6cf31d5b01b3cc1f2dda9b9/pysilk_mod-1.7.0.tar.gz)的 `third_party/SILKCodec/SILK_SDK_SRC_ARM/interface/SKP_Silk_SDK_API.h`。Skype Limited 条款要求二进制分发附版权、条件及免责声明，明确不授予专利许可。仅复制 wheel 的 LICENSE 无法覆盖此声明 |
+| Pillow | wheel 含 8 个原生扩展。其 `dist-info/licenses/LICENSE` 还分别列出 Brotli 1.2.0、FreeType 2.14.3、HarfBuzz 14.5.0、Little CMS 2.19.1、libavif 1.4.2、libjpeg-turbo 3.2.0、libpng 1.6.58、libwebp 1.6.0、OpenJPEG 2.5.4、TIFF 4.7.2、XZ 5.8.4 和 zlib-ng 2.3.3。应保留完整文件并核查各自条款 |
+| tesserocr | wheel 的 `tesserocr.libs` 含 28 个 DLL，另有 `dist-info/licenses/.wheel-licenses/`。包含 Tesseract 5.5.4、[Leptonica](https://github.com/DanBloomberg/leptonica) 1.87.0、图像和压缩库、ICU、libarchive、libcurl、libssh2、OpenSSL 等。其中 libiconv 附 `COPYING.LIB`（LGPL 2.1），需核对对应源码及替换库等要求。MSVC 库另受微软条款约束，应阅读 `vc14_runtime/LICENSE.RTF` 等原件。即使只调用本机 OCR，转发整个 wheel 也会传递这些库 |
+| Whisper 和 CUDA | [whisper.cpp v1.9.2 许可](https://github.com/ggml-org/whisper.cpp/blob/v1.9.2/LICENSE)及[量化模型卡](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/README.md)均标注 MIT。两个 Windows 发行 ZIP 含其他示例和服务程序，年迹仅提取 `whisper-cli.exe` 这一个 EXE。CPU 归档还会解压 GGML、Whisper、Parakeet、[SDL 2.28.5](https://github.com/libsdl-org/SDL/blob/SDL2/LICENSE.txt) 等 DLL，SDL 另按 zlib 条款。GPU 安装过滤了 SDL、Parakeet、32 位运行库和 `cuinj64_118.dll`，使用 CUDA 运行库、NVRTC 和另取的 cuBLAS 两个 DLL。cuBLAS 原始 LICENSE 复制为 `NVIDIA-CUDA-LICENSE.txt`。NVIDIA 的再分发清单和条件须逐文件核对，不能从部分运行库获准分发推定整份 ZIP 可转发 |
+
+上述清单记录了可核对的版本和物料，部分间接依赖的精确提交、对应源码及商业分发权尚未独立确认。版本号或使用本地推理本身均不能证明软件或模型适合特定商业用途。
 
 ## 仅作开发、联调或资料参考
 

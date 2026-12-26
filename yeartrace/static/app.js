@@ -793,6 +793,7 @@ async function detail(id) {
           e(r.chat) +
           '　·　记录 ' +
           e(r.meta.row) +
+          (r.meta.forward_window && r.meta.piece ? '　·　摘录第 ' + e(r.meta.piece) + ' 条' : '') +
           '　·　消息 ID ' +
           e(r.meta.message_id || '未提供') +
           '</p>'
@@ -1507,13 +1508,13 @@ function mediaPage() {
     '<section class="stack"><article class="card stack tight"><h2>本机能力</h2><p>' +
     e(h.cpu_count) +
     ' 逻辑处理器 · ' +
-    (h.memory_mb ? (h.memory_mb / 1024).toFixed(1) + ' GB 内存' : '内存未知') +
+    (h.memory_mb ? (h.memory_mb / 1024).toFixed(1) + ' GiB 内存' : '内存未知') +
     '</p><p class="sub">建议 ' +
     e({ lite: '低资源', standard: '标准', skip: '暂缓识别' }[h.profile] || h.profile) +
     ' · 并发 ' +
     e(h.workers) +
     ' · 可用内存 ' +
-    (h.available_mb ? fmt(h.available_mb) + ' MB' : '未知') +
+    (h.available_mb ? fmt(h.available_mb) + ' MiB' : '未知') +
     '</p>' +
     notice('先小批量本机试跑。若速度不足，可按项目或月份选择云端处理其余材料。') +
     '</article>' +
@@ -1532,7 +1533,7 @@ function mediaPage() {
           '</span>' +
           btn(
             'install',
-            item.ready ? '校验 / 修复' : (item.download_bytes / 1048576).toFixed(1) + ' MB · 安装',
+            item.ready ? '校验 / 修复' : (item.download_bytes / 1048576).toFixed(1) + ' MiB · 安装',
             'small',
             k,
           ) +
@@ -1540,7 +1541,11 @@ function mediaPage() {
         );
       })
       .join('') +
-    '<p class="sub">仅下载安装组件时联网，下载后校验完整性。GPU 组件仅限符合要求的设备。</p></article></section></div>'
+    '<p class="sub">仅下载安装组件时联网，下载后校验完整性。GPU 组件仅限符合要求的设备。</p>' +
+    (env.media.cuda?.download_bytes
+      ? '<p class="sub">CUDA 需兼容的 NVIDIA 显卡和驱动。普通办公电脑建议使用 CPU。</p>'
+      : '') +
+    '</article></section></div>'
   );
 }
 let pendingImport = null,
@@ -2215,13 +2220,40 @@ async function handle(a, id) {
     return;
   }
   if (a === 'install') {
+    if (id === 'cuda') {
+      const component = env.media.cuda;
+      if (!component?.download_bytes || !component.license_url)
+        return toast('未确认当前平台的 CUDA 组件或许可，建议使用 CPU。');
+      return dialog(
+        '可选的 NVIDIA CUDA 加速',
+        '<form class="stack" id="cudaConfirm">' +
+          notice(
+            '仅适合兼容的 NVIDIA 显卡和驱动。请预留至少 3 GB 可用空间。此功能尚未在真实显卡验证，CPU 方案不需要这些组件。',
+            'warn',
+          ) +
+          '<p>将从上游下载 Whisper 模型、音频解码、CUDA 版识别器和 NVIDIA cuBLAS，首次约 ' +
+          (component.download_bytes / 1048576).toFixed(1) +
+          ' MiB。下载后在本机验证，不会发送待识别文件。</p>' +
+          (!env.media.hardware.nvidia_detected
+            ? notice('未检测到 NVIDIA 驱动，建议先使用 CPU。', 'warn')
+            : '') +
+          '<p><a target="_blank" rel="noreferrer" href="' +
+          e(component.license_url) +
+          '">查看 NVIDIA CUDA 11.8 许可条款</a></p>' +
+          check('gpu', '我已核对设备和适用许可，同意单独下载这些 GPU 组件。', true) +
+          '<div class="actions">' +
+          submit('下载并校验 CUDA 组件') +
+          btn('close', '暂用 CPU') +
+          '</div></form>',
+      );
+    }
     if (
       !confirm(
         '联网获取并校验 ' +
           env.media[id].engine +
           '（约 ' +
           (env.media[id].download_bytes / 1048576).toFixed(1) +
-          ' MB）。继续？',
+          ' MiB）。继续？',
       )
     )
       return;
@@ -2407,6 +2439,11 @@ async function formAction(form) {
     await go('media');
     toast('已加密保存');
     return;
+  }
+  if (form.id === 'cudaConfirm') {
+    if (!f.gpu) return toast('请先核对设备和许可');
+    await api('enqueue', { module: 'models', component: 'cuda', download: true, gpu_ack: true });
+    return go('jobs');
   }
   if (form.id === 'recognize') {
     await api('enqueue', mediaParameters(form));

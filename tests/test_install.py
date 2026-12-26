@@ -7,7 +7,9 @@ import io
 import json
 import os
 import shutil
+import sys
 import tempfile
+import tomllib
 import unittest
 import zipfile
 from pathlib import Path
@@ -488,6 +490,129 @@ class InstallationTests(unittest.TestCase):
             self.owner().exclusive(),
         ):
             self.fail("competing installer should not acquire lock")
+
+
+class ReleaseIsolationTests(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.out = self.base / "模拟 分发"
+        self.out.mkdir()
+        self.version = tomllib.loads((builder.ROOT / "pyproject.toml").read_text("utf8"))["project"][
+            "version"
+        ]
+
+    def emit(self, folder, edition="trial", *, version=None, zip_only=False, label=b"demo"):
+        manifest = {"product": "YearTrace", "version": version or self.version, "format": 1}
+        if edition:
+            manifest["edition"] = edition
+        app = {"app/manifest.json": builder.encode(manifest), "app/fixture": label}
+        if edition == builder.COMMERCIAL:
+            app["app/yeartrace/yeartrace-verify.exe"] = b"fixture"
+        builder.make_zip(app, folder / builder.ZIP_NAME)
+        names = [builder.ZIP_NAME, builder.SKILL_NAME, builder.PROMPT_NAME]
+        if not zip_only:
+            names.extend([builder.EXE_NAME, builder.BOOTSTRAP])
+        for name in names[1:]:
+            (folder / name).write_bytes(label)
+        (folder / builder.CHECKSUMS).write_text(
+            "".join(f"{builder.digest((folder / name).read_bytes())}  {name}\n" for name in names),
+            "ascii",
+        )
+
+    def snapshot(self):
+        return {item.name: item.read_bytes() for item in self.out.iterdir()}
+
+    def test_commercial_cli_requires_separate_explicit_output_before_any_build(self):
+        default = builder.ROOT / "dist"
+        for requested in (None, default, default / "retail", default / ".." / "dist"):
+            argv = ["build", "--commercial-public-key", "synthetic.pub"]
+            if requested:
+                argv.extend(["--out", str(requested)])
+            with (
+                self.subTest(output=requested),
+                patch.object(sys, "argv", argv),
+                patch.object(sys, "stderr", new_callable=io.StringIO) as errors,
+                patch.object(builder, "build") as build,
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                builder.main()
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("--out", errors.getvalue())
+            build.assert_not_called()
+        self.assertEqual(builder.output_directory(None, False), default.resolve())
+        self.assertEqual(builder.output_directory(self.out, True), self.out)
+
+    def test_no_cross_edition_version_or_stale_exe_overwrites(self):
+        for current, new, version, zip_only in (
+            ("trial", builder.COMMERCIAL, None, False),
+            (builder.COMMERCIAL, "trial", None, False),
+            (None, builder.COMMERCIAL, None, False),
+            ("trial", "trial", "0.0.0", False),
+            ("trial", "trial", None, True),
+        ):
+            with self.subTest(current=current, target=new, version=version, zip_only=zip_only):
+                self.emit(self.out, current, version=version)
+                before = self.snapshot()
+                with (
+                    self.assertRaisesRegex(builder.OutputError, "--out"),
+                    builder.release_target(self.out, new, zip_only),
+                ):
+                    self.fail("should refuse before building")
+                self.assertEqual(self.snapshot(), before)
+
+    def test_unrecognized_or_changed_files_and_concurrent_build_never_overwritten(self):
+        for name in (*builder.RELEASE_FILES, builder.ZIP_NAME.lower()):
+            file = self.out / name
+            file.write_bytes(b"existing")
+            with (
+                self.assertRaises(builder.OutputError),
+                builder.release_target(self.out, "trial", False),
+            ):
+                self.fail()
+            self.assertEqual(file.read_bytes(), b"existing")
+            file.unlink()
+        self.emit(self.out)
+        with (
+            self.assertRaises(builder.OutputError),
+            builder.release_target(self.out, "trial", False) as tmp,
+        ):
+            self.emit(tmp, label=b"new")
+            with (
+                self.assertRaises(builder.OutputError),
+                builder.release_target(self.out, "trial", False),
+            ):
+                self.fail()
+            (self.out / builder.EXE_NAME).write_bytes(b"changed concurrently")
+        self.assertEqual((self.out / builder.EXE_NAME).read_bytes(), b"changed concurrently")
+        self.assertFalse(list(self.out.glob(".yeartrace-*")))
+
+    def test_legacy_trial_and_same_edition_rebuild_with_rollback_on_lock(self):
+        self.emit(self.out, None)
+        (self.out / "notes.md").write_bytes(b"preserve")
+        with builder.release_target(self.out, "trial", False) as tmp:
+            self.emit(tmp, label=b"new")
+        self.assertEqual((self.out / builder.EXE_NAME).read_bytes(), b"new")
+        self.assertEqual((self.out / "notes.md").read_bytes(), b"preserve")
+        before = self.snapshot()
+        rename = os.rename
+
+        def occupied(source, target):
+            if target == self.out / builder.EXE_NAME and not source.parent.name.startswith(
+                ".yeartrace-"
+            ):
+                raise PermissionError("simulated shared executable")
+            return rename(source, target)
+
+        with (
+            patch.object(builder.os, "rename", side_effect=occupied),
+            self.assertRaisesRegex(builder.OutputError, "已恢复"),
+            builder.release_target(self.out, "trial", False) as tmp,
+        ):
+            self.emit(tmp, label=b"staged")
+        self.assertEqual(self.snapshot(), before)
+        with self.assertRaises(builder.OutputError), builder.release_target(self.out, "trial", False):
+            pass  # A missing new build cannot erase a previously verified distribution.
+        self.assertEqual(self.snapshot(), before)
 
 
 class BuildTests(unittest.TestCase):

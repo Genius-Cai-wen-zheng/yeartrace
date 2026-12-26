@@ -144,6 +144,29 @@ class LocalPolicy(unittest.TestCase):
                 licensing.activate(self.home, "renew")
             self.assertFalse(licensing.status(self.home)["active"])
 
+    def test_creation_rejects_linked_ancestor_before_making_any_subfolder(self):
+        target = self.root / "keep"
+        target.mkdir()
+        if os.name == "nt":
+            # A real NTFS junction needs no Windows developer mode. Some
+            # compatibility layers report symlink success without creating one.
+            import _winapi
+
+            try:
+                _winapi.CreateJunction(str(target), str(self.home))
+            except OSError as exc:
+                if exc.winerror == 50 and os.environ.get("GITHUB_ACTIONS") != "true":
+                    self.skipTest("This filesystem does not implement NTFS junctions")
+                raise
+            self.addCleanup(self.home.rmdir)
+            self.assertTrue(self.home.is_junction())
+        else:
+            self.home.symlink_to(target, target_is_directory=True)
+            self.assertTrue(self.home.is_symlink())
+        with patch.object(edition, "PAID", True), self.assertRaises(ValueError):
+            licensing.request(self.home / "subfolder")
+        self.assertEqual(list(target.iterdir()), [])
+
     def test_no_loss_if_persisting_a_replacement_fails(self):
         # Mock only protected storage on non-Windows hosts. Native CI covers DPAPI.
         with (
@@ -166,6 +189,32 @@ class LocalPolicy(unittest.TestCase):
             licensing.activate(self.home, "first")
             f = self.home / "licensing" / "receipt.dpapi"
             before = f.read_bytes()
+            original = licensing._read
+
+            def inaccessible(path, prefix):
+                if prefix == licensing._RECEIPT:
+                    raise PermissionError("busy")
+                return original(path, prefix)
+
+            with (
+                patch.object(licensing, "_read", side_effect=inaccessible),
+                self.assertRaises(ValueError),
+            ):
+                licensing.activate(self.home, "second")
+            self.assertEqual(f.read_bytes(), before)
+            with (
+                patch.object(
+                    licensing,
+                    "_verify",
+                    side_effect=[
+                        {"state": "active", "access": "perpetual", "revision": 2},
+                        ValueError("old unavailable"),
+                    ],
+                ),
+                self.assertRaises(ValueError),
+            ):
+                licensing.activate(self.home, "second")
+            self.assertEqual(f.read_bytes(), before)
             with patch.object(os, "replace", side_effect=OSError), self.assertRaises(OSError):
                 licensing.activate(self.home, "second")
             self.assertEqual(before, f.read_bytes())

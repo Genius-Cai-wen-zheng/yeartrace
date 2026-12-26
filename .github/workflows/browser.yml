@@ -2,6 +2,7 @@ name: Local browser acceptance
 
 on:
   push:
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
@@ -60,7 +61,7 @@ jobs:
           for width in 1366 390; do
             python tests/browser_cloud.py --chromium bundled --width "$width"
           done
-      - name: Check demo timeline, project milestones, merge, exclusion and recovery
+      - name: Check timeline, scoped channels, window consent, client setup and subscription UI
         shell: bash
         run: |
           set -euo pipefail
@@ -69,4 +70,5 @@ jobs:
             python tests/browser_channels.py --chromium bundled --width "$width"
             python tests/browser_visible.py --chromium bundled --width "$width"
             python tests/browser_agents.py --chromium bundled --width "$width"
+            python tests/browser_options.py --chromium bundled --width "$width"
           done

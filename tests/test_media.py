@@ -9,10 +9,12 @@ import subprocess
 import tempfile
 import unittest
 import zipfile
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
+from models import offline
 from yeartrace import media
 from yeartrace.media import _store, _worker
 from yeartrace.media._lock import ASSETS, GROUPS
@@ -56,6 +58,7 @@ class MediaTests(unittest.TestCase):
                             "alphacephei.com",
                             "github.com",
                             "huggingface.co",
+                            "developer.download.nvidia.com",
                             "raw.githubusercontent.com",
                         },
                     )
@@ -63,6 +66,77 @@ class MediaTests(unittest.TestCase):
                     self.assertRegex(checksum, r"^[a-f0-9]{64}$")
                     used.add(name)
         self.assertEqual(used, ASSETS.keys())
+
+    def test_cuda_runtime_and_license_only_when_explicitly_selected(self):
+        for platform, groups in GROUPS.items():
+            if not platform.startswith("windows-"):
+                self.assertNotIn("cuda", groups)
+                continue
+            for component in ("audio", "all", "asr", "ocr", "whisper"):
+                self.assertNotIn("cublas", offline.assets_for(component, platform))
+            self.assertEqual(("whisper", "cublas", "ggml"), groups["cuda"][1])
+        with patch.object(_store, "hardware", return_value=self.hw):
+            status = media.status(self.root)
+        self.assertEqual(750_661_333, status["cuda"]["download_bytes"])
+        self.assertEqual(_store.CUDA_LICENSE, status["cuda"]["license_url"])
+        self.assertEqual(urlsplit(ASSETS["cublas"][0]).hostname, "developer.download.nvidia.com")
+        # Choosing the accelerated engine, then declining its license, must not
+        # even request the first audio dependency from the upstream server.
+        output = io.StringIO()
+        with (
+            patch.object(offline, "menu", return_value="cuda"),
+            patch("builtins.input", return_value=""),
+            patch.object(_store, "cache_asset") as acquire,
+            redirect_stdout(output),
+        ):
+            self.assertEqual(0, offline.main(["prepare", "--interactive"]))
+        self.assertIn(_store.CUDA_LICENSE, output.getvalue())
+        self.assertIn("750.7 MB", output.getvalue())
+        acquire.assert_not_called()
+
+    def test_cuda_archive_keeps_the_runtime_beside_cli_without_other_tools(self):
+        folder = self.folder / "engine"
+        folder.mkdir()
+        archive = self.folder / "nvidia.zip"
+        with zipfile.ZipFile(archive, "w") as package:
+            for item in (
+                "bin/cublas64_11.dll",
+                "bin/cublasLt64_11.dll",
+                "bin/nvblas64_11.dll",
+                "LICENSE",
+                "src/fortran.c",
+                "extra/cublas64_11.dll",
+            ):
+                package.writestr(_store._CUBLAS_ROOT + item, item.encode())
+        _store._unpack(archive, "cublas", folder)
+        with zipfile.ZipFile(archive, "w") as package:
+            for item in (
+                "ggml-cuda.dll",
+                "cudart64_110.dll",
+                "whisper-cli.exe",
+                "whisper-server.exe",
+                "cuinj64_118.dll",
+                "cudart32_110.dll",
+                "SDL2.dll",
+                "parakeet.dll",
+            ):
+                package.writestr("Release/" + item, item.encode())
+        _store._unpack(archive, "whisper", folder)
+        self.assertEqual({"NVIDIA-CUDA-LICENSE.txt", "Release"}, {p.name for p in folder.iterdir()})
+        self.assertEqual(
+            {
+                "cublas64_11.dll",
+                "cublasLt64_11.dll",
+                "ggml-cuda.dll",
+                "cudart64_110.dll",
+                "whisper-cli.exe",
+            },
+            {p.name for p in (folder / "Release").iterdir()},
+        )
+        checksum = _store._tree(folder, "cuda")
+        self.assertTrue(_store._ready(folder, checksum, "cuda"))
+        (folder / "Release" / "cublasLt64_11.dll").unlink()
+        self.assertFalse(_store._ready(folder, checksum, "cuda"))
 
     def test_hardware_detection_and_auto_profiles(self):
         detected = media.hardware()

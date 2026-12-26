@@ -18,6 +18,7 @@ from ._store import (
     _ENGINES,
     _NEEDS,
     PackageError,
+    cuda_revision,
     hardware,
     install,
     status,
@@ -25,7 +26,7 @@ from ._store import (
 )
 from .prepare import InputError, read_local
 
-__all__ = ["decode_audio", "fingerprint", "hardware", "install", "recognize", "status"]
+__all__ = ["cuda_revision", "decode_audio", "fingerprint", "hardware", "install", "recognize", "status"]
 
 _RECIPE = "yeartrace-media-v1"
 

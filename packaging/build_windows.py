@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import hashlib
 import io
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import tomllib
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
@@ -24,6 +27,10 @@ ZIP_NAME = "YearTrace-Windows-x64.zip"
 EXE_NAME = "YearTrace-Setup-x64.exe"
 SKILL_NAME = "YearTrace-Skill.zip"
 BOOTSTRAP = "Install-YearTrace.ps1"
+PROMPT_NAME = "YearTrace-Agent.txt"
+CHECKSUMS = "SHA256SUMS.txt"
+RELEASE_FILES = (ZIP_NAME, EXE_NAME, SKILL_NAME, BOOTSTRAP, PROMPT_NAME, CHECKSUMS)
+COMMERCIAL = "entitlements-v1"
 PYTHON = "3.14.11"
 PYPDF = "6.21.4"
 PY_ZIP = f"python-{PYTHON}-embed-amd64.zip"
@@ -345,7 +352,7 @@ def package(
         {
             "product": "YearTrace",
             "version": config["version"],
-            "edition": "entitlements-v1" if public_key is not None else "trial",
+            "edition": COMMERCIAL if public_key is not None else "trial",
             "format": 1,
             "files": {name: digest(data) for name, data in app.items()},
         }
@@ -398,10 +405,148 @@ def make_exe(zip_path: Path, target: Path, go: str) -> None:
         )
 
 
+class OutputError(ValueError):
+    """A release destination cannot safely be reused."""
+
+
+def output_directory(requested: Path | None, commercial: bool) -> Path:
+    default = (ROOT / "dist").resolve()
+    if commercial and requested is None:
+        raise OutputError("商用构建需用 --out 指定独立目录，例如 --out dist-commercial")
+    output = requested.resolve() if requested is not None else default
+    if commercial and (output == default or default in output.parents or output in default.parents):
+        raise OutputError("商用构建须与试用版 dist 分开，请用 --out 指定独立目录")
+    if output.exists() and not output.is_dir():
+        raise OutputError("--out 应指定一个目录")
+    return output
+
+
+def check_release(output: Path, edition: str, version: str, zip_only: bool) -> dict[str, str]:
+    """Only replace a known, intact build from the same edition and version."""
+    suffix = "。原文件已保留，请用 --out 指定独立的新目录"
+    canonical = {name.casefold(): name for name in RELEASE_FILES}
+    existing = set()
+    for path in output.iterdir():
+        name = canonical.get(path.name.casefold())
+        if not name:
+            continue
+        info = path.lstat()
+        if (
+            path.name != name
+            or not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise OutputError("输出文件名冲突，或目标是链接" + suffix)
+        existing.add(name)
+    if not existing:
+        return {}
+    if zip_only and existing.intersection({EXE_NAME, BOOTSTRAP}):
+        raise OutputError("目录中已有完整安装包，不能混放仅 ZIP 的构建" + suffix)
+    if not {ZIP_NAME, CHECKSUMS}.issubset(existing):
+        raise OutputError("已有同名文件，无法识别原构建" + suffix)
+    try:
+        with zipfile.ZipFile(output / ZIP_NAME) as archive:
+            item = "app/manifest.json"
+            if archive.namelist().count(item) != 1 or archive.getinfo(item).file_size > 512 * 1024:
+                raise ValueError
+            manifest = json.loads(archive.read(item))
+            if (
+                not isinstance(manifest, dict)
+                or manifest.get("product") != "YearTrace"
+                or manifest.get("format") != 1
+                or manifest.get("edition", "trial") != edition
+                or manifest.get("version") != version
+                or ("app/yeartrace/yeartrace-verify.exe" in archive.namelist())
+                != (edition == COMMERCIAL)
+            ):
+                raise OutputError("目录中已有其他版本、试用版或商用版" + suffix)
+        listing = output / CHECKSUMS
+        if listing.stat().st_size > 4096:
+            raise ValueError
+        pins = {}
+        for line in listing.read_text("ascii").splitlines():
+            pin, name = line.split()
+            if name in pins or name not in existing or name == CHECKSUMS:
+                raise ValueError
+            with (output / name).open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != pin:
+                    raise ValueError
+            pins[name] = pin
+        if set(pins) != existing - {CHECKSUMS}:
+            raise ValueError
+        return pins
+    except OutputError:
+        raise
+    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error):
+        raise OutputError("已有文件不完整、发生过变化或无法确认所属版本" + suffix) from None
+
+
+def publish(folder: Path, output: Path, original: dict[str, str]) -> None:
+    """Preserve the previous distribution if a file is locked during replacement."""
+    backup = Path(tempfile.mkdtemp(dir=output, prefix=".yeartrace-previous-"))
+    saved, installed = [], []
+    try:
+        # Reserve every existing filename before any new release files appear.
+        for name in RELEASE_FILES:
+            if name in original or (name == CHECKSUMS and original):
+                os.rename(output / name, backup / name)
+                saved.append(name)
+        for name in RELEASE_FILES:  # SHA256SUMS.txt is deliberately last
+            if (folder / name).is_file():
+                if (output / name).exists():
+                    raise FileExistsError(name)
+                os.rename(folder / name, output / name)
+                installed.append(name)
+    except BaseException as exc:
+        try:
+            for name in reversed(installed):
+                os.rename(output / name, folder / name)
+            for name in saved:
+                if (output / name).exists():
+                    raise FileExistsError(name)
+                os.rename(backup / name, output / name)
+            backup.rmdir()
+        except OSError:
+            raise OutputError(f"还原时文件被占用，请保留输出目录和其中的 {backup.name} 备份") from None
+        if isinstance(exc, OSError):
+            raise OutputError("发布目录被占用或发生变化，原文件已恢复。请另选 --out") from None
+        raise
+    for name in saved:
+        (backup / name).unlink()
+    backup.rmdir()
+
+
+@contextlib.contextmanager
+def release_target(output: Path, edition: str, zip_only: bool):
+    output.mkdir(exist_ok=True, parents=True)
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["project"]["version"]
+    lock = output / ".yeartrace-build.lock"
+    try:
+        lock.touch(exist_ok=False)
+    except FileExistsError:
+        raise OutputError("目标目录存在构建锁，请等待其他构建完成或另选 --out") from None
+    try:
+        original = check_release(output, edition, version, zip_only)
+        with tempfile.TemporaryDirectory(dir=output) as name:
+            folder = Path(name)
+            yield folder
+            expected = set(RELEASE_FILES) - {CHECKSUMS}
+            if zip_only:
+                expected -= {EXE_NAME, BOOTSTRAP}
+            if set(check_release(folder, edition, version, zip_only)) != expected:
+                raise OutputError("新构建缺少分发文件，已保留原版本")
+            if original != check_release(output, edition, version, zip_only):
+                raise OutputError("构建期间目标目录已变更，未覆盖。请使用新的 --out 目录")
+            publish(folder, output, original)
+    finally:
+        lock.unlink(missing_ok=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="生成可离线安装的 Windows x64 发布包")
     parser.add_argument("--cache", type=Path, default=ROOT / "build" / "cache")
-    parser.add_argument("--out", type=Path, default=ROOT / "dist")
+    parser.add_argument("--out", type=Path, help="输出目录，试用版默认 dist，商用版须另选独立目录")
     parser.add_argument("--offline", action="store_true", help="禁止下载，要求缓存含全部固定依赖")
     parser.add_argument("--zip-only", action="store_true", help="仅构建应用与技能 ZIP，试用版无需 Go")
     parser.add_argument("--sources", action="store_true", help="仅列出软件和模型来源，不联网或构建")
@@ -413,32 +558,37 @@ def main() -> None:
     if args.sources:
         print(json.dumps(source_inventory(), indent=2, sort_keys=True))
         return
-    output = args.out.resolve()
-    output.mkdir(exist_ok=True, parents=True)
-    with tempfile.TemporaryDirectory(dir=output) as name:
-        folder = Path(name)
-        zip_path, exe_path = folder / ZIP_NAME, folder / EXE_NAME
-        files = package(args.cache, args.offline, public_key=args.commercial_public_key, go=args.go)
-        make_zip(files, zip_path)
-        skill_path = folder / SKILL_NAME
-        skill_path.write_bytes(files[f"app/{SKILL_NAME}"])
-        prompt_path = folder / "YearTrace-Agent.txt"
-        prompt_path.write_bytes(files["app/prompts/YearTrace-Agent.txt"])
-        artifacts = [zip_path, skill_path, prompt_path]
-        if not args.zip_only:
-            make_exe(zip_path, exe_path, args.go)
-            artifacts.append(exe_path)
-            bootstrap_path = folder / BOOTSTRAP
-            shutil.copyfile(HERE / BOOTSTRAP, bootstrap_path)
-            artifacts.append(bootstrap_path)
-        checksums = []
-        for item in artifacts:
-            checksums.append(f"{digest(item.read_bytes())}  {item.name}\n")
-            print(checksums[-1], end="")
-            os.replace(item, output / item.name)
-        listing = folder / "SHA256SUMS.txt"
-        listing.write_text("".join(checksums), encoding="ascii", newline="\n")
-        os.replace(listing, output / listing.name)
+    commercial = args.commercial_public_key is not None
+    try:
+        output = output_directory(args.out, commercial)
+        with release_target(output, COMMERCIAL if commercial else "trial", args.zip_only) as folder:
+            checksums = build(args, folder)
+    except OutputError as exc:
+        parser.error(str(exc))
+    print("".join(checksums), end="")
+
+
+def build(args, folder: Path) -> list[str]:
+    zip_path, exe_path = folder / ZIP_NAME, folder / EXE_NAME
+    files = package(args.cache, args.offline, public_key=args.commercial_public_key, go=args.go)
+    make_zip(files, zip_path)
+    skill_path = folder / SKILL_NAME
+    skill_path.write_bytes(files[f"app/{SKILL_NAME}"])
+    prompt_path = folder / PROMPT_NAME
+    prompt_path.write_bytes(files[f"app/prompts/{PROMPT_NAME}"])
+    artifacts = [zip_path, skill_path, prompt_path]
+    if not args.zip_only:
+        make_exe(zip_path, exe_path, args.go)
+        artifacts.append(exe_path)
+        bootstrap_path = folder / BOOTSTRAP
+        shutil.copyfile(HERE / BOOTSTRAP, bootstrap_path)
+        artifacts.append(bootstrap_path)
+    checksums = []
+    for item in artifacts:
+        checksums.append(f"{digest(item.read_bytes())}  {item.name}\n")
+    listing = folder / CHECKSUMS
+    listing.write_text("".join(checksums), encoding="ascii", newline="\n")
+    return checksums
 
 
 if __name__ == "__main__":

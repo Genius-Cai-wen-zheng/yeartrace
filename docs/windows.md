@@ -9,8 +9,10 @@
    - 双击 `YearTrace-Setup-x64.exe`。程序会解到临时目录、检查应用、按用户安装并清理临时目录。
    - 完整解压 `YearTrace-Windows-x64.zip` 到本机短路径，例如下载目录内的 `YearTrace`。双击 `Install.cmd`。不要直接在压缩包预览里启动。
 3. 成功后按回车进入本地网页，或输入 N 稍后打开。在开始菜单搜索「年迹 YearTrace」，或双击 `%LOCALAPPDATA%\YearTrace\YearTrace.cmd` 再次启动。保留控制台，结束时优先在网页点「退出服务」以撤销授权。关闭浏览器标签页不会停止后台服务。安装只为合并连接器而读取和备份本机已有的 MCP 配置，不扫描微信或工作材料，不代用户作数据授权。
-4. 完全退出并重开 WorkBuddy。确认技能列表和 MCP 连接器有 `yeartrace`，按客户端提示启用。输入「用年迹帮我先理清这一年做过的事，先说明数据范围」。客户端按钮和权限要求可能随版本或组织设置而变化。
+4. 使用 WorkBuddy 时，完全退出并重开 WorkBuddy。确认技能列表和 MCP 连接器有 `yeartrace`，按客户端提示启用。输入「用年迹帮我先理清这一年做过的事，先说明数据范围」。客户端按钮和权限要求可能随版本或组织设置而变化。
 5. 在本地网页选择本人有权处理的导出记录和文件夹，单独决定是否安装识别组件、是否将最小必要内容提供给 WorkBuddy。WorkBuddy 所选模型可能由云端服务提供。年迹不会直接调用大语言模型。可在阅读授权提示前先运行下方合成演示。
+
+使用 Codex、Claude Code、Kimi Code 时，可先通过 `--skip-mcp --skip-skill` 省略默认的 WorkBuddy 配置。打开「授权与隐私 → 选择客户端与安装技能」，为自己选择的客户端建立独立工作区并自检。已有其他客户端配置不会自动搬入。请先看[多客户端说明](agents.md)和[中文提示词](../prompts/YearTrace-Agent.txt)。试用包未连接商户，没有预设价格或自动续费。
 
 下列 PowerShell 命令均在安装包所在目录运行。企业用户可以在自行审核后交由 WorkBuddy 执行。使用 EXE 或解压后的 CMD 任一入口即可。
 
@@ -70,6 +72,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\YearTrace-Setup-x64.exe
 
 `--models` 支持 `auto`、`all`、`asr`、`ocr`、`audio`、`cuda`、`whisper`。`all` 指常用 CPU 组件，额外的 Whisper CPU 选项使用 `--models whisper`，CUDA 另选。模型不在基础包内。可选下载失败可以稍后重试。部分原生组件如 SILK 解码或 GPU 扩展可能依赖微软 VC++ x64 运行库。请先核对诊断信息和[微软官方页面](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)，不要从 DLL 下载站复制零散文件。详见[识别组件说明](media.md)。
 
+仅在确认采用 NVIDIA 设备方案时手动选择 `--models cuda`。先阅读[NVIDIA 软件许可](https://docs.nvidia.com/cuda/archive/11.8.0/eula/index.html)，确认兼容的显卡和驱动。完整初次下载约 751 MB，建议至少预留 3 GB 可用空间。包括上游 CUDA 版识别器所需的独立 NVIDIA cuBLAS 组件。没有做真实 GPU 推理验证。无独显、低配或受管设备优先选 CPU，`auto` 和 `all` 都不会下载 CUDA 组件。
+
 ## 试运行和诊断
 
 可直接在开始菜单的「年迹 YearTrace」目录中打开「年迹演示」或「诊断年迹」。下面给出可供 Agent 使用的等效命令。
@@ -95,6 +99,8 @@ $Root = Join-Path $env:LOCALAPPDATA 'YearTrace'
 
 升级前退出相关程序，备份自己的资料目录和已导出的成果，核对新版摘要后重新运行安装。新版本单独暂存和自检，应用与数据分目录。用户修改过的同名技能、启动文件或连接器不会被强制覆盖。
 
+如用专属工作区接入其他客户端，先在「授权与隐私」撤销授权，然后在每个创建过的工作区对应的客户端向导中选择移除配置。正式与演示分别操作，个人文件保留。卸载器不会遍历个人项目删除配置。普通卸载会保留当前资料库、可选识别组件与本机凭证，明确彻底删除前先做好备份。卸载不替代第三方渠道的订阅管理。
+
 在开始菜单打开「卸载年迹」，或双击安装目录或原压缩包解压目录中的 `Uninstall.cmd`，输入 Y 确认。也可使用 EXE 的 `--uninstall --quiet`，或在 PowerShell 中执行以下命令。普通卸载会移除托管应用、未修改的技能、快捷方式和连接器，默认保留资料库、模型、演示库和本地凭据。若连接器配置从未修改，会恢复原文件或删除本程序新建的空配置。其他条目有变更时仅移除本程序条目，原备份会保留，需用户自行妥善管理。
 
 ```powershell
@@ -114,13 +120,21 @@ $Root = Join-Path $env:LOCALAPPDATA 'YearTrace'
 ```powershell
 python packaging/build_windows.py
 # 不需要 EXE 时可省去 Go
-python packaging/build_windows.py --zip-only
+python packaging/build_windows.py --zip-only --out dist-zip
 # 已有全部校验过的缓存后离线重建
 python packaging/build_windows.py --offline
 ```
 
-输出位于 `dist/`。完整构建含 `YearTrace-Windows-x64.zip`、`YearTrace-Setup-x64.exe`、`YearTrace-Skill.zip`、`Install-YearTrace.ps1` 和记录这四个文件摘要的 `SHA256SUMS.txt`。使用 `--zip-only` 时仅构建两个 ZIP 和相应摘要清单。应用 ZIP 包含程序、选定文档、示例和固定依赖。技能 ZIP 生成一次，同一份字节用于独立发布和应用内安装。构建脚本只接收已核对摘要的合成聊天、文档、图片和音频，不分发私有项目研究笔记。请勿在分发目录放入私人材料。发布前检查摘要清单以及实际打包内容。
+输出位于 `dist/`。完整构建含 `YearTrace-Windows-x64.zip`、`YearTrace-Setup-x64.exe`、`YearTrace-Skill.zip`、`Install-YearTrace.ps1`、`YearTrace-Agent.txt` 和记录这五个文件摘要的 `SHA256SUMS.txt`。使用 `--zip-only` 时构建两个 ZIP、提示词和相应摘要清单。不同构建类型和不同版本请分别使用独立输出目录，不要把源码归档或其他文件混入 dist。带签名凭证验证的特殊构建必须显式指定其他目录和商户公钥，见[订阅说明](subscription.md)。应用 ZIP 包含程序、选定文档、示例和固定依赖。技能 ZIP 生成一次，同一份字节用于独立发布和应用内安装。构建脚本只接收已核对摘要的合成聊天、文档、图片和音频，不分发私有项目研究笔记。请勿在分发目录放入私人材料。发布前检查摘要清单以及实际打包内容。
 
 技能 ZIP 固定文件顺序与时间戳，按原文存储，避免不同压缩库产生不同的技能摘要。应用 ZIP 与内嵌该 ZIP 的 EXE 会受构建机压缩库和工具链影响。核对文件时请使用对应构建的摘要，不要混用 CI 产物与本地重建包的校验清单。
 
-GitHub Actions 工作流的默认任务在 Windows 上运行单元测试和模拟数据集成测试，生成两种安装包，在临时用户目录验证 PowerShell 引导、直接安装、重复安装、修复、诊断、演示、MCP、快捷方式和卸载。Linux 任务额外限制进程地址空间为 256 MiB，检查 10,000 条合成聊天的索引、重复导入和检索。手动触发时可勾选 `models`，在安装包自带的 Windows 解释器里下载固定 CPU 模型并执行真实离线识别，或勾选 `sdk` 验证两代官方 MCP SDK。单独的 `browser.yml` 负责 Chromium 本地网页与模拟云服务确认流程。工作流配置与 Wine 模拟均不能代替真实 Windows 客户端、企业设备策略、中文输入法及普通用户实际体验验证。
+GitHub Actions 工作流的默认任务在 Windows 上运行单元测试和模拟数据集成测试，生成两种安装包，在临时用户目录验证 PowerShell 引导、直接安装、重复安装、修复、诊断、演示、MCP、快捷方式和卸载。另验收安装后的四个独立客户端工作区、临时签发与离线权益、原生 DPAPI 和本机 UI Automation 加载。Linux 任务额外限制进程地址空间为 256 MiB，检查 10,000 条合成聊天的索引、重复导入和检索。手动触发时可勾选 `models`，在安装包自带的 Windows 解释器里下载固定 CPU 模型并执行真实离线识别，或勾选 `sdk` 验证两代官方 MCP SDK。单独的 `browser.yml` 负责 Chromium 本地网页与模拟云服务确认流程。工作流配置与 Wine 模拟均不能代替真实 Windows 客户端、企业设备策略、中文输入法及普通用户实际体验验证。
+
+在完整试用包构建后，可以用下面的命令复验。Windows CI 也在上传构建产物前执行相同检查。测试要求目录仅有本次构建的六个文件，且保留默认构建缓存。在相同源码、构建工具与缓存下重新离线构建，逐个比较摘要，同时核对内嵌应用、Skill、提示词、合成材料、清单与包内文档链接。该检查用于确认构建一致性，无法证明分发者身份。
+
+```powershell
+$env:YEARTRACE_AUDIT_DIST = (Resolve-Path .\dist).Path
+python tests/test_release.py -v
+Remove-Item Env:YEARTRACE_AUDIT_DIST
+```

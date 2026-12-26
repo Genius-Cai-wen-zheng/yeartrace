@@ -18,7 +18,7 @@ _CHOICES = {
     "asr": "只安装中文语音识别（含解码）",
     "audio": "仅解码非标准 WAV 和 SILK 等音频",
     "whisper": "备用语音引擎 Whisper（CPU）",
-    "cuda": "备用语音引擎 Whisper（需 NVIDIA 显卡和兼容驱动）",
+    "cuda": "备用语音引擎 Whisper（含 cuBLAS，需 NVIDIA 显卡和兼容驱动）",
 }
 
 
@@ -80,6 +80,13 @@ def main(argv=None):
         else:
             component = args.component
         keys = assets_for(component, target)
+        if component == "cuda" and args.action != "check":
+            size = sum(ASSETS[key][1] for key in keys)
+            print(f"CUDA 组件合计 {size / 1_000_000:.1f} MB。建议目标电脑预留 3 GB。")
+            print(f"请先核对 NVIDIA 许可 {_store.CUDA_LICENSE}")
+            if args.interactive and input("确认使用此可选组件？输入 y 继续 ").strip().lower() != "y":
+                print("已取消。")
+                return 0
         if args.action in ("install", "check") and not _store._safe_dir(cache):
             raise _store.PackageError("找不到缓存，请将完整 YearTraceModels 文件夹复制到上述位置。")
         for index, key in enumerate(keys, start=1):

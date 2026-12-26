@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from yeartrace import bridge, db, jobs, review
+from yeartrace import bridge, db, jobs, review, triage
 
 
 def benchmark(n, root):
@@ -64,6 +64,25 @@ def benchmark(n, root):
                 "local_search",
                 lambda: review.search(c, {"year": 2025, "query": "年度验收通过"})["total"],
                 (n + 799) // 800,
+            ),
+            (
+                "local_directory",
+                lambda: triage.local_page(c, {"year": 2025})["groups"],
+                min(n, 23),
+            ),
+            (
+                "directory_snapshot",
+                lambda: bridge.grant(
+                    c, {"year": 2025, "ack": True, "scope": "catalog", "samples": False}
+                )["count"],
+                min(n, 23),
+            ),
+            (
+                "selected_chat",
+                lambda: bridge.grant(
+                    c, {"year": 2025, "ack": True, "scope": "evidence", "channels": ["C1"]}
+                )["count"],
+                (n + 22) // 23,
             ),
             (
                 "scope",

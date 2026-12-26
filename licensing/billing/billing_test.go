@@ -236,6 +236,7 @@ func TestBindingAndAuthenticatedSnapshots(t *testing.T) {
 		"consent":  func(s *Snapshot) { s.Automatic = false; s.Renewal = "none" },
 		"access":   func(s *Snapshot) { s.Access = "perpetual"; s.ValidUntil = ""; s.Renewal = "none"; s.Automatic = false },
 		"revision": func(s *Snapshot) { s.Sequence = -1 },
+		"overflow": func(s *Snapshot) { s.Sequence = maxRevision + 1 },
 		"pending":  func(s *Snapshot) { s.State = "pending" },
 		"renewal":  func(s *Snapshot) { s.Renewal = "none" },
 		"timezone": func(s *Snapshot) { s.ValidUntil = "2031-06-01T00:00:00+00:00" },
@@ -428,5 +429,65 @@ func TestOptionalPerpetualAndManualTerm(t *testing.T) {
 		g.snapshot.Renewal = "automatic"
 		p, err = l.Query(ctx, "order", "customer")
 		rejected(t, p, err)
+	}
+}
+
+// A lookup occurs outside the transaction. A misconfigured backend must not
+// let a concurrent reassignment deliver an entitlement to a different device.
+type swapDevice struct {
+	*gateway
+	db *memory
+}
+
+func (g swapDevice) Query(ctx context.Context, o Order) (Snapshot, error) {
+	s, err := g.gateway.Query(ctx, o)
+	g.db.Lock()
+	r := g.db.rows[o.ID]
+	r.Install = other
+	g.db.rows[o.ID] = r
+	g.db.Unlock()
+	return s, err
+}
+
+func TestStaleOwnershipProviderErrorAndConflictingStatus(t *testing.T) {
+	l, g, db := setup(t)
+	p, err := l.Query(ctx, "", "customer")
+	rejected(t, p, err)
+	p, err = l.Query(ctx, "order", "unrelated")
+	rejected(t, p, err)
+	if g.queries != 0 {
+		t.Fatal("unauthorized query reached provider")
+	}
+	g.event.ValidUntil = later
+	p, err = hook(l)
+	rejected(t, p, err)
+	g.event.Snapshot = g.snapshot
+	state(t, l, 1)
+	g.snapshot.Customer = "wrong"
+	p, err = l.CancelAtPeriodEnd(ctx, "order", "customer")
+	rejected(t, p, err)
+	g.snapshot.Customer = "customer"
+	l.Provider = swapDevice{g, db}
+	p, err = hook(l)
+	rejected(t, p, err)
+}
+
+func TestPlanAndRevisionBoundary(t *testing.T) {
+	l, g, _ := config()
+	key := strings.Repeat("Z", 46) + "-_"
+	l.Policy = Policy{key: l.Policy["fixture_1"]}
+	x, err := l.Create(ctx, "order", "customer", install, key, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.snapshot = Snapshot{x.Order, maxRevision, "active", "none", until}
+	p := state(t, l, maxRevision)
+	at, _ := utc("2031-05-01T00:00:00Z")
+	if !p.ActiveAt(at) {
+		t.Fatal("valid boundary rejected")
+	}
+	p.Revision++
+	if p.ActiveAt(at) {
+		t.Fatal("unsafe integer handed to offline client")
 	}
 }

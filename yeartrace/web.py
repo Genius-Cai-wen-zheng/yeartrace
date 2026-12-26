@@ -103,6 +103,12 @@ def dispatch(server, route, p):
         server.worker.wake.set()
         return result
     if route == "enqueue":
+        if (
+            p.get("module") == "models"
+            and p.get("component") == "cuda"
+            and p.get("gpu_ack") is not True
+        ):
+            raise ValueError("下载 CUDA 组件前请先核对设备和许可。")
         ix = jobs.enqueue(home, p)
         server.worker.wake.set()
         return {"id": ix}

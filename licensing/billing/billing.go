@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// JSON handoff to the offline verifier requires a positive safe integer.
+const maxRevision = 1<<53 - 1
+
 var (
 	ErrInvalid  = errors.New("billing: invalid order or request")
 	ErrConflict = errors.New("billing: inconsistent transaction or state")
@@ -111,6 +114,9 @@ type Ledger struct {
 	Store    Store
 }
 
+// Projection is the issuer handoff, not a bearer credential. Issue once per
+// installation and revision. Before signing active access call ActiveAt with
+// the issuer's trusted clock. Expired entries remain available for accounting.
 type Projection struct {
 	Install    string `json:"install"`
 	Plan       string `json:"plan"`
@@ -133,7 +139,8 @@ func utc(value string) (time.Time, bool) {
 // ActiveAt checks an already trusted projection. Expiry is exclusive. Clock
 // passage alone never manufactures a new version or overwrites a revocation.
 func (p Projection) ActiveAt(now time.Time) bool {
-	if now.IsZero() || p.Revision <= 0 || p.State != "active" || !code.MatchString(p.Install) || !plan.MatchString(p.Plan) {
+	if now.IsZero() || p.Revision <= 0 || p.Revision > maxRevision ||
+		p.State != "active" || !code.MatchString(p.Install) || !plan.MatchString(p.Plan) {
 		return false
 	}
 	if p.Access == "perpetual" {
@@ -145,7 +152,8 @@ func (p Projection) ActiveAt(now time.Time) bool {
 }
 
 func (s Snapshot) valid() bool {
-	if !s.Order.valid() || s.Sequence <= 0 || s.State != "active" && s.State != "revoked" {
+	if !s.Order.valid() || s.Sequence <= 0 || s.Sequence > maxRevision ||
+		s.State != "active" && s.State != "revoked" {
 		return false
 	}
 	if s.Access == "perpetual" {

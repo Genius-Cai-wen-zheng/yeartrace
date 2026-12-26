@@ -147,6 +147,12 @@ def enqueue(home, data):
         ):
             raise ValueError("模型下载须由本人同意")
         cfg["component"] = component
+        if component == "cuda":
+            from . import media
+
+            if data.get("gpu_ack") is not True:
+                raise ValueError("下载 CUDA 组件前请先核对设备和许可。")
+            cfg["cuda_revision"] = media.cuda_revision()
     elif module in MEDIA:
         if provider != "local":
             from . import providers
@@ -408,6 +414,14 @@ def items(c, ix, offset=0, state=""):
     return page
 
 
+def _check_model_consent(cfg):
+    if cfg.get("component") == "cuda":
+        from . import media
+
+        if not cfg.get("cuda_revision") or cfg["cuda_revision"] != media.cuda_revision():
+            raise ValueError("CUDA 组件或许可未确认或已变更，请在语音与图片重新确认并新建下载任务。")
+
+
 def action(home, ix, command, **data):
     if command in ("approve", "resume", "retry"):
         licensing.require(home)
@@ -418,6 +432,8 @@ def action(home, ix, command, **data):
         cfg = json.loads(j["config"])
         cloud = j["provider"] != "local"
         note = j["note"]
+        if j["module"] == "models" and command in ("resume", "retry"):
+            _check_model_consent(cfg)
         if command == "pause" and state in ("running", "queued"):
             state = "paused"
         elif command == "cancel" and state in OPEN:
@@ -883,6 +899,7 @@ def _process(c, home, j, cfg, task, stop):
     if j["module"] == "models":
         from . import media
 
+        _check_model_consent(cfg)
         result = media.install(Path(home) / "models", cfg["component"])
         if result.get("status") in ("error", "skipped") or result.get("ok") is False:
             return "failed", str(result.get("reason", "下载失败，请检查网络或磁盘空间"))

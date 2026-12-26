@@ -99,6 +99,57 @@ class Queue(unittest.TestCase):
     def cloud(self):
         return self.enqueue("ocr", provider="tencent", year=self.year)
 
+    def test_cuda_queue_requires_current_consent_without_changing_cpu_downloads(self):
+        self.mock("media._store._target", return_value="windows-cp314")
+        acquire = self.mock("media.install", return_value={"status": "ok"})
+        for ack in (None, False, "true", 1):
+            with self.assertRaisesRegex(ValueError, "许可"):
+                self.enqueue("models", component="cuda", download=True, gpu_ack=ack)
+        with self.assertRaisesRegex(ValueError, "本人同意"):
+            self.enqueue("models", component="cuda", download=False, gpu_ack=True)
+        with db.connect(self.home) as c:
+            self.assertEqual(0, jobs.reports(c)["count"])
+        cuda = self.enqueue("models", component="cuda", download=True, gpu_ack=True)
+        jobs.action(self.home, cuda, "pause")
+        jobs.action(self.home, cuda, "resume")
+        self.assertEqual(1, self.run_job(cuda)["stats"]["done"])
+        acquire.assert_called_once_with(self.home / "models", "cuda")
+        acquire.reset_mock()
+        cpu = self.enqueue("models", component="all", download=True)
+        self.assertEqual(1, self.run_job(cpu)["stats"]["done"])
+        acquire.assert_called_once_with(self.home / "models", "all")
+
+    def test_old_cuda_queue_must_not_silently_download_new_assets_on_upgrade(self):
+        from yeartrace.media import _store
+
+        self.mock("media._store._target", return_value="windows-cp314")
+        acquire = self.mock("media.install", return_value={"status": "ok"})
+
+        def request():
+            return self.enqueue("models", component="cuda", download=True, gpu_ack=True)
+
+        legacy, changed, paused, terms = request(), request(), request(), request()
+        with db.connect(self.home) as c:
+            c.execute("UPDATE jobs SET config=? WHERE id=?", (db.dump({"component": "cuda"}), legacy))
+        self.assertEqual(1, self.run_job(legacy)["stats"]["failed"])
+        with db.connect(self.home) as c:
+            self.assertIn("新建", jobs.items(c, legacy)["results"][0]["message"])
+        with self.assertRaisesRegex(ValueError, "新建"):
+            jobs.action(self.home, legacy, "retry")
+
+        jobs.action(self.home, paused, "pause")
+        url, size, checksum = _store.ASSETS["cublas"]
+        with patch.dict(_store.ASSETS, {"cublas": (url, size, "0" * 64)}):
+            self.assertNotEqual(checksum, _store.ASSETS["cublas"][2])
+            self.assertEqual(1, self.run_job(changed)["stats"]["failed"])
+            with self.assertRaisesRegex(ValueError, "新建"):
+                jobs.action(self.home, paused, "resume")
+            with self.assertRaisesRegex(ValueError, "新建"):
+                jobs.action(self.home, changed, "retry")
+        with patch.object(_store, "CUDA_LICENSE", "https://example.test/changed"):
+            self.assertEqual(1, self.run_job(terms)["stats"]["failed"])
+        acquire.assert_not_called()
+
     def test_quote_requires_consent_match_and_sufficient_cap(self):
         self.prepare()
         call = self.mock_cloud()

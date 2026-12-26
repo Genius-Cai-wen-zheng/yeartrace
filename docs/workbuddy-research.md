@@ -121,6 +121,8 @@ Linux 主机首次安装浏览器可能需要加 `--with-deps` 获取系统依�
 | `1d42632` [浏览器回归 51927311587](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51927311587) | Windows Server 2025 与 Ubuntu 24.04 均通过六个脚本、两种宽度，增加会话筛选和模拟可见窗口摘录。此轮尚无客户端配置向导脚本 |
 | `1d42632` [Windows 验证 51927311511](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51927311511) | 两个 Windows 作业和一个 Ubuntu 作业通过离线测试。安装综合验收步骤失败，未上传产物。两项可选验证跳过 |
 
+后续 `b54b074` 的[Windows 安装后工作区](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51928006304)和 `0c2d432` 的[原生全套检查](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51928465581)、[浏览器多客户端向导](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51928465785)均已通过。安装器、临时库 MCP 和模拟向导验证没有登录用户的 WorkBuddy 桌面端。后续发布的同版本证据请看[验收记录](verification.md)。
+
 | 层次 | 本次结果 |
 | --- | --- |
 | 实际运行 | Linux、Python 3.12 的正式 CLI 子进程已通过 [MCP Python SDK 1.30.0](https://pypi.org/project/mcp/1.30.0/) 与 [2.4.1](https://pypi.org/project/mcp/2.4.1/) 的工具发现、空库状态和未授权拒绝测试。技能 YAML 经解析，工具输入定义经 JSON Schema 2020-12 检查。Linux 的独立 Python 3.12.14 环境按上述哈希安装，使用 Chrome Headless Shell 161.0.8219.4 在 1366 和 390 像素宽度跑完全部 14 次测试。覆盖客户端工作区向导、选择导入、粘贴复核、模拟窗口摘录、匿名会话目录、按编号限选会话、临时授权、提交候选、编辑确认、按日与项目筛选、项目里程碑、合并证据、排除与恢复、导出、撤销及退出。Windows 浏览器的运行结果见上方托管 CI 记录 |
