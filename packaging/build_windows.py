@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -32,6 +33,17 @@ SYNTHETIC_MEDIA = {
     "report.wav": "78289742c8ed33e92f433057e987f9eed76e94e67a3e58a3350c5c4b94467851",
     "report.silk": "6aa331960f1293a99cb82138c8b7dd63b4049d614f8591efff50da01ec8d7454",
 }
+SAMPLES = {
+    "docs/assets/review.png": "d40d9bfd6df5264ef15d1ddf29fffd1297fdda7999bd1f35fa039119cecff3b3",
+    "examples/messages.jsonl": "9134f497077e139e18385cf49add39ba0d2a74ce85793f3cbab0b96c1b0867bb",
+    "examples/files/春季交付清单-v1.md": "0acada851fa44219b1fa85d3d3be7f8ddff8efec29d261057bdc8c83eddab8d9",
+    "examples/files/春季交付清单-v2.md": "ef40bc25b4d90d28a6f53614d4dcdd757e8109ab412330b6982205876ad0e936",
+    **{f"tests/test_media_fixtures/{name}": sha for name, sha in SYNTHETIC_MEDIA.items()},
+}
+UNSAFE_COMPONENT = re.compile(
+    r'(^$|[<>:"\\|?*\x00-\x1f]|[. ]$|^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$))',
+    re.IGNORECASE,
+)
 SOURCES = {
     PY_ZIP: (
         f"https://www.python.org/ftp/python/{PYTHON}/{PY_ZIP}",
@@ -53,6 +65,23 @@ SOURCES = {
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def valid_archive_name(name: str) -> bool:
+    """Preserve one unambiguous relative name on NTFS and in the built-in ZIP extractor."""
+    return all(not UNSAFE_COMPONENT.search(part) for part in name.split("/"))
+
+
+def checked_sample(name: str) -> bytes:
+    source = ROOT / name
+    if source.resolve() != source or not source.is_file():
+        raise ValueError(f"测试材料缺失或为链接 {name}")
+    data = source.read_bytes()
+    if source.suffix.lower() in (".jsonl", ".md"):
+        data = data.replace(b"\r\n", b"\n")
+    if digest(data) != SAMPLES[name]:
+        raise ValueError(f"合成样本摘要不符，为保护隐私已停止打包 {name}")
+    return data
 
 
 def fetch(filename: str, cache: Path, offline: bool) -> bytes:
@@ -85,10 +114,7 @@ def library_entries(archive: bytes, prefix: str) -> dict[str, bytes]:
             path = PurePosixPath(item.filename)
             key = f"{prefix}/{path}"
             if (
-                path.is_absolute()
-                or ".." in path.parts
-                or "\\" in item.filename
-                or ":" in item.filename
+                not valid_archive_name(item.filename)
                 or key in files
                 or item.file_size > 32 * 1024 * 1024
             ):
@@ -137,6 +163,7 @@ def source_inventory() -> dict:
     return {
         "schema": 1,
         "license_guide": "docs/dependencies.md",
+        "synthetic_sample_sha256": SAMPLES,
         "bundled": {name: {"url": url, "sha256": sha} for name, (url, sha) in SOURCES.items()},
         "optional_downloads": optional,
         "optional_compatibility": groups,
@@ -148,6 +175,8 @@ def make_zip(files: dict[str, bytes], target: Path) -> None:
     names: set[str] = set()
     with zipfile.ZipFile(target, "w") as archive:
         for name in sorted(files):
+            if not valid_archive_name(name):
+                raise ValueError(f"Windows 文件名无效 {name}")
             if name.casefold() in names:
                 raise ValueError(f"Windows 文件名冲突 {name}")
             names.add(name.casefold())
@@ -187,11 +216,16 @@ def package(cache: Path, offline: bool) -> dict[str, bytes]:
         ("docs", {".md"}),
         ("models", {".py", ".md", ".cmd"}),
     ):
+        if (ROOT / folder).resolve() != ROOT / folder:
+            raise ValueError(f"拒绝打包重定向目录 {folder}")
         for src in (ROOT / folder).rglob("*"):
             if src.is_symlink():
                 raise ValueError(f"拒绝打包软链接 {src}")
             if src.is_file() and src.suffix.lower() in allowed:
                 name = src.relative_to(ROOT).as_posix()
+                if name.casefold() == "docs/reference.md":
+                    # Internal source review can name a private repository. Do not redistribute it.
+                    continue
                 if "__pycache__" not in name and not any(p.startswith(".") for p in Path(name).parts):
                     app[name] = src.read_bytes()
     # Never scoop up arbitrary exports or local attachments from examples/.
@@ -199,22 +233,15 @@ def package(cache: Path, offline: bool) -> dict[str, bytes]:
         "README.md",
         "LICENSE",
         "LICENSE.md",
-        "examples/messages.jsonl",
-        "examples/files/春季交付清单-v1.md",
-        "examples/files/春季交付清单-v2.md",
+        "tests/test_media_fixtures/README.md",
+        "tests/test_media_fixtures/MeloTTS-LICENSE.txt",
     ):
-        if (ROOT / name).is_symlink():
+        if (ROOT / name).resolve() != ROOT / name:
             raise ValueError(f"拒绝打包软链接 {name}")
         if (ROOT / name).is_file():
             app[name] = (ROOT / name).read_bytes()
-    for name in (*SYNTHETIC_MEDIA, "README.md", "MeloTTS-LICENSE.txt"):
-        fixture = ROOT / "tests/test_media_fixtures" / name
-        if fixture.is_symlink() or not fixture.is_file():
-            raise ValueError(f"测试材料缺失或为链接 {name}")
-        data = fixture.read_bytes()
-        if name in SYNTHETIC_MEDIA and digest(data) != SYNTHETIC_MEDIA[name]:
-            raise ValueError(f"合成样本摘要不符，为保护隐私已停止打包 {name}")
-        app[fixture.relative_to(ROOT).as_posix()] = data
+    for name in SAMPLES:
+        app[name] = checked_sample(name)
     required = {
         "yeartrace/__main__.py",
         "yeartrace/static/index.html",
@@ -229,10 +256,14 @@ def package(cache: Path, offline: bool) -> dict[str, bytes]:
         f"lib/pypdf-{PYPDF}.dist-info/licenses/LICENSE",
         "docs/windows.md",
         "docs/dependencies.md",
+        "models/Check-Models.cmd",
         "models/Install-Models.cmd",
         "models/Prepare-Models.cmd",
         "models/offline.py",
         "docs/media.md",
+        "yeartrace/media/check.py",
+        "tests/test_media_fixtures/README.md",
+        "tests/test_media_fixtures/MeloTTS-LICENSE.txt",
         "README.md",
     }
     if required - app.keys():

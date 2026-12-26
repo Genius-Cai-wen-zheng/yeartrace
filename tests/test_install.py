@@ -203,6 +203,36 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(self.config.stat().st_size, 5 * 1024**2)
         self.assertFalse(self.backup.exists())
 
+    def test_hardlinked_configuration_is_not_copied(self):
+        source = self.temp / "private-config.json"
+        raw = b'{"other":{"env":{"token":"never-print-this"}}}'
+        source.write_bytes(raw)
+        self.config.hardlink_to(source)
+        self.assertTrue(self.install().warnings)
+        self.assertEqual(self.config.read_bytes(), raw)
+        self.assertEqual(source.read_bytes(), raw)
+        self.assertFalse(self.backup.exists())
+        self.assertNotIn("never-print-this", str(self.output.call_args_list))
+
+    def test_uninstall_keeps_concurrently_updated_config(self):
+        self.config.write_bytes(b"{}")
+        self.install()
+        read = setup.mcp_config_bytes
+        changed = b'{"new":"keep"}'
+        calls = 0
+
+        def change_on_second_read(path):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                self.config.write_bytes(changed)
+            return read(path)
+
+        with patch.object(setup, "mcp_config_bytes", side_effect=change_on_second_read):
+            self.assertTrue(self.uninstall().warnings)
+        self.assertEqual(self.config.read_bytes(), changed)
+        self.assertEqual(self.backup.read_bytes(), b"{}")
+
     def test_staging_failure_does_not_replace_installed_version(self):
         self.install()
         self.fixture("0.2.0")
@@ -335,13 +365,41 @@ class BuildTests(unittest.TestCase):
                 builder.fetch(builder.PY_ZIP, cache, offline=False)
 
     def test_dependency_archive_rejects_nonlocal_names(self):
-        for member in ("../target", "C:/target", "/target", "..\\bad.py", "ads:payload"):
+        for member in (
+            "../target",
+            "C:/target",
+            "/target",
+            "..\\bad.py",
+            "ads:payload",
+            "lib//x",
+            "lib/COM1.txt",
+            "lib/aux",
+            "dir /a",
+            "lib/name.",
+            "lib/?.md",
+        ):
             with self.subTest(member=member):
                 data = io.BytesIO()
                 with zipfile.ZipFile(data, "w") as z:
                     z.writestr(member, b"unsafe")
                 with self.assertRaises(ValueError):
                     builder.library_entries(data.getvalue(), "lib")
+
+    def test_only_checked_synthetic_examples_are_distributed(self):
+        for name, pin in builder.SAMPLES.items():
+            self.assertEqual(builder.digest(builder.checked_sample(name)), pin)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            name = "examples/messages.jsonl"
+            source = root / name
+            source.parent.mkdir()
+            original = builder.checked_sample(name)
+            with patch.object(builder, "ROOT", root):
+                source.write_bytes(original.replace(b"\n", b"\r\n"))
+                self.assertEqual(builder.checked_sample(name), original)
+                source.write_bytes(b"local chat, should never ship")
+                with self.assertRaisesRegex(ValueError, "隐私"):
+                    builder.checked_sample(name)
 
     def test_deterministic_zip_and_case_collision_check(self):
         with tempfile.TemporaryDirectory() as name:

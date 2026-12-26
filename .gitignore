@@ -12,3 +12,8 @@ build/
 .coverage
 htmlcov/
 test-results/
+/trial/
+/confirmed-*.json
+**/session.json
+**/*.dpapi
+**/worker.lock

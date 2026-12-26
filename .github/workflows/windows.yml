@@ -49,6 +49,9 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r packaging/test-requirements.txt
       - name: Unit and integration tests on synthetic data
         run: python -m unittest discover -s tests -v
+      - name: Index 10,000 synthetic messages with a 256 MiB memory limit
+        if: runner.os == 'Linux'
+        run: python tests/benchmark.py --count 10000 --memory-mib 256
 
   windows-package:
     name: Build and install EXE and ZIP
@@ -84,6 +87,7 @@ jobs:
       - name: Verify native install, Office and PDF worker limits, MCP, recovery and removal
         env:
           YEARTRACE_TEST_DIST: ${{ github.workspace }}\dist
+          YEARTRACE_TEST_BOOTSTRAP: "1"
         run: python tests/test_install_windows.py -v
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -109,19 +113,27 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - name: Install CPU model files in a temporary database root
+      - name: Build the ZIP and extract the embedded Windows runtime
+        run: |
+          python packaging/build_windows.py --zip-only
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m zipfile -e dist/YearTrace-Windows-x64.zip dist/extracted
+      - name: Install CPU model files through the embedded interpreter
         env:
           YEARTRACE_HOME: ${{ runner.temp }}\yeartrace-model-check
         run: |
-          python -m yeartrace models install --component all
+          & .\dist\extracted\app\runtime\python.exe -I -B -X utf8 -m yeartrace models install --component all
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m yeartrace models install --component whisper
+          & .\dist\extracted\app\runtime\python.exe -I -B -X utf8 -m yeartrace models install --component whisper
       - name: Run offline inference tests
         env:
           YEARTRACE_HOME: ${{ runner.temp }}\yeartrace-model-check
           YEARTRACE_TEST_MODELS: ${{ runner.temp }}\yeartrace-model-check\models
           YEARTRACE_TEST_WHISPER: "1"
-        run: python -m unittest discover -s tests -p "test_media_real.py" -v
+        run: |
+          & .\dist\extracted\app\runtime\python.exe -I -B -X utf8 -m yeartrace.media.check --json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\dist\extracted\app\runtime\python.exe -I -B -X utf8 tests/test_media_real.py -v
 
   mcp-sdk:
     name: MCP SDK ${{ matrix.sdk }} (opt-in)

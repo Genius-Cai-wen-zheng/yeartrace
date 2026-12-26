@@ -50,12 +50,12 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\YearTrace-Setup-x64.exe
 | 真实资料库 | `%LOCALAPPDATA%\YearTrace\data`。仅为当前用户默认位置。设置 `YEARTRACE_HOME` 可更换资料根目录，需在网页、CLI 和 WorkBuddy 的启动环境保持一致 |
 | 合成演示及本地模型 | 资料根目录内的 `demo` 和 `models`。重新安装应用保留两者 |
 | 用户级 MCP | `%USERPROFILE%\.workbuddy\mcp.json`。仅在文档为标准 UTF-8 JSON、原记录无冲突时添加 `mcpServers.yeartrace`，使用绝对路径直启嵌入式 Python 的 stdio 服务 |
-| 连接器备份 | 首次修改已有配置时先在原文件旁保存 `mcp.json.yeartrace.bak`。备份可能包含其他连接器的密钥，禁止发送给模型、上传工单或加入版本库 |
+| 连接器备份 | 首次修改已有配置时先在原文件旁保存 `mcp.json.yeartrace.bak`。已有同名备份会另取随机后缀，保留旧文件。备份可能包含其他连接器的密钥，禁止发送给模型、上传工单或加入版本库 |
 | 用户级 Skill | `%USERPROFILE%\.workbuddy\skills\yeartrace`。发现本地修改和冲突时保留原状 |
 | 开始菜单 | 当前用户「年迹 YearTrace」目录包含启动、演示、诊断和卸载四个快捷方式。若受策略限制，可直接使用安装目录中的 `YearTrace.cmd`、`Demo.cmd`、`Diagnose.cmd` 和 `Uninstall.cmd` |
 | 备用手动配置 | 安装根目录的 `mcp.json` 只含年迹条目。必要时在客户端合并该条目，保留已有服务器。可在技能页上传同目录的 `YearTrace-Skill.zip` |
 
-安装器拒绝链接、目录联接、部分云端占位文件及 UNC 网络路径。配置文件含注释、重复键或同名其他连接器时保留原文件，提示手动核对。跳过某一步只影响本次安装，不会删除已经安装的配置。
+安装器拒绝符号链接、目录联接、部分云端占位文件及 UNC 网络路径。合并已有配置前，会先把原文件的 Windows 访问控制列表复制到相邻临时文件，再写入内容。无法复制权限、文件超过 4 MiB、有硬链接、标记为脱机或 EFS 加密、含注释或重复键、同名连接器冲突时，保留原配置并提示手动核对。跳过某一步只影响本次安装，不会删除已经安装的配置。
 
 ```powershell
 # 只安装本地应用，保留备用配置和 Skill ZIP
@@ -81,6 +81,8 @@ $Root = Join-Path $env:LOCALAPPDATA 'YearTrace'
 ```
 
 诊断会校验安装目录的文件清单、已登记的启动项、Skill 和 MCP 配置，在临时空目录测试 PDF 依赖、SQLite FTS5、MCP 初始化、列出工具和状态查询，并对当前资料库执行本机 `doctor`。诊断不会向语言模型发送资料。尚未使用过时，`doctor` 可能创建空资料库。分享排障输出前，先遮盖私人路径和账户名。也可运行安装 EXE 加 `--diagnose --quiet`。
+
+验证识别组件时，在资源管理器中打开 `%LOCALAPPDATA%\YearTrace\app\models`，运行 `Check-Models.cmd`。它检查已安装的本地引擎和随包合成样本，不联网、不读取工作库。未装模型时会提示跳过。需要断网部署可在联网电脑同目录用 `Prepare-Models.cmd` 预下载，再在目标电脑用 `Install-Models.cmd` 加载已校验的缓存，步骤见[本地识别说明](media.md)。
 
 - **无法打开页面**。保留控制台，检查报错和浏览器是否允许本机回环地址。仅在自己的电脑打开本地地址，不分享包含授权令牌的网址。
 - **看不到技能或 MCP 工具**。先完全退出客户端再重开。核对是否为同一个 Windows 账户、用户级与项目级配置有无冲突，以及组织是否禁用本地连接器。检查备用配置和 Skill ZIP。
@@ -115,6 +117,6 @@ python packaging/build_windows.py --zip-only
 python packaging/build_windows.py --offline
 ```
 
-输出为 `dist/YearTrace-Windows-x64.zip`、`dist/YearTrace-Setup-x64.exe`、`dist/Install-YearTrace.ps1` 和 `dist/SHA256SUMS.txt`。ZIP 仅包含应用目录、选定文档、示例和固定依赖。请勿在源码的 `examples` 或其他分发目录放入私人材料。发布前检查摘要清单以及实际打包内容。构建机使用 `--zip-only` 时以摘要清单列出的文件为准。
+输出为 `dist/YearTrace-Windows-x64.zip`、`dist/YearTrace-Setup-x64.exe`、`dist/Install-YearTrace.ps1` 和 `dist/SHA256SUMS.txt`。ZIP 包含应用目录、选定文档、示例和固定依赖。构建脚本只接收已核对摘要的合成聊天、文档、图片和音频，不分发私有项目研究笔记。请勿在分发目录放入私人材料。发布前检查摘要清单以及实际打包内容。构建机使用 `--zip-only` 时以摘要清单列出的文件为准。
 
-GitHub Actions 工作流的默认任务在 Windows 上运行单元测试和模拟数据集成测试，生成两种安装包，在临时用户目录验证安装、重复安装、修复、诊断、演示、MCP、快捷方式和卸载。手动触发时可勾选 `models` 下载固定 CPU 模型并执行真实离线识别，`sdk` 测试官方 MCP SDK 两代协议。单独的 `browser.yml` 负责 Chromium 本地网页与模拟云服务确认流程。工作流配置与 Wine 模拟均不能代替真实 Windows 客户端、企业设备策略、中文输入法及普通用户实际体验验证。
+GitHub Actions 工作流的默认任务在 Windows 上运行单元测试和模拟数据集成测试，生成两种安装包，在临时用户目录验证 PowerShell 引导、直接安装、重复安装、修复、诊断、演示、MCP、快捷方式和卸载。Linux 任务额外限制进程地址空间为 256 MiB，检查 10,000 条合成聊天的索引、重复导入和检索。手动触发时可勾选 `models`，在安装包自带的 Windows 解释器里下载固定 CPU 模型并执行真实离线识别，或勾选 `sdk` 验证两代官方 MCP SDK。单独的 `browser.yml` 负责 Chromium 本地网页与模拟云服务确认流程。工作流配置与 Wine 模拟均不能代替真实 Windows 客户端、企业设备策略、中文输入法及普通用户实际体验验证。

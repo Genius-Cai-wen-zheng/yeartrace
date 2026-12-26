@@ -11,6 +11,7 @@
 | [OpenSSL 3](https://openssl-library.org/source/license/) | 由 Python 自带，支持可选 HTTPS 下载和服务连接 | Apache-2.0，保留上游随附许可 |
 | [pypdf](https://pypi.org/project/pypdf/6.21.4/) · [源码](https://github.com/py-pdf/pypdf) | 6.21.4，纯 Python wheel，处理可读文字层。未引入解密扩展 | BSD-3-Clause，原始许可位于 `app/lib/pypdf-6.21.4.dist-info/licenses/LICENSE` |
 | [Go](https://go.dev/dl/) · [许可](https://go.dev/LICENSE) | 本次 EXE 采用 Go 1.27.5 的标准库与编译器，目标 windows/amd64，禁用 cgo、在线模块解析和工具链自动切换。ZIP 独立运行，无需 Go | BSD-3-Clause。保留 `app/notices/go-LICENSE.txt` 与 `go-PATENTS.txt`。安装器源代码位于 `packaging/windows_setup.go` |
+| [合成识别样本](../tests/test_media_fixtures/README.md) | 使用 [Noto Sans CJK SC 2.004](https://github.com/notofonts/noto-cjk)、[MeloTTS 中文模型](https://huggingface.co/myshell-ai/MeloTTS-Chinese)和 [sherpa-onnx 2.0.4](https://github.com/k2-fsa/sherpa-onnx) 制作，附带自编短句的 PNG、WAV 和 SILK | 字体为 SIL OFL 1.1，MeloTTS 为 MIT，sherpa-onnx 为 Apache-2.0。保留 `MeloTTS-LICENSE.txt`，未分发字体、合成模型或合成引擎 |
 
 CPython 的官方 [SPDX 物料清单](https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip.spdx.json) 原样保存在 `app/notices/`。它列出上游构建相关代码及来源，不能据此认定每个列名都作为独立模块安装。部分组件许可标为 NOASSERTION，应结合 CPython 原始许可和对应上游条款核对。
 
@@ -18,7 +19,7 @@ CPython 的官方 [SPDX 物料清单](https://www.python.org/ftp/python/3.14.11/
 
 ## 构建输入和可复核的来源清单
 
-`python packaging/build_windows.py --sources` 离线输出 JSON。安装后同一份清单位于 `app/notices/sources.json`，包含基础依赖下载 URL、SHA-256、按需组件的文件长度、平台选择和解压目录摘要。不需要执行可选工具就能复查这些记录。
+`python packaging/build_windows.py --sources` 离线输出 JSON。安装后同一份清单位于 `app/notices/sources.json`，包含基础依赖下载 URL、SHA-256、演示样本摘要、按需组件的文件长度、平台选择和解压目录摘要。不需要执行可选工具就能复查这些记录。
 
 | 构建输入 | SHA-256 |
 | --- | --- |
@@ -49,6 +50,7 @@ CPython 的官方 [SPDX 物料清单](https://www.python.org/ftp/python/3.14.11/
 - [WorkBuddy 官方资料核对](workbuddy-research.md)记录技能、连接器与模型文档。[MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 1.30.0 与 2.4.1 仅用于独立互操作测试，MIT 许可，未作为运行时依赖。年迹在标准库中实现 stdio 服务。
 - [腾讯客服微信专区](https://kf.qq.com/product/weixin.html)、[Windows 微信版本核对](wechat-windows.md)与[导入说明](wechat.md)说明原始资料来源和边界。项目只读取用户授权提供的明文文件，不包含微信客户端、第三方数据库访问工具或微信密钥组件。[ChatLab v0.0.2](https://docs.chatlab.fun/cn/standard/chatlab-format)仅用作字段映射参考，未打包 ChatLab 客户端。
 - 可选云识别通过 Python 标准库访问用户选择的服务，不打包厂商 SDK。服务商授权、计费和数据处理受各自合同约束。服务与计费依据可在 `yeartrace/providers.py` 所列官方文档及应用内查阅。
-- Windows 桌面互操作参考 [Job Object 扩展限制信息](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information)、[AssignProcessToJobObject](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-assignprocesstojobobject)、[DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)。操作系统实现不在基础包内。
-- 构建验证环境使用 [Debian Wine 10.0](https://packages.debian.org/trixie/wine64) 兼容层（LGPL 系列）、[PowerShell 7.7.1](https://github.com/PowerShell/PowerShell/releases/tag/v7.7.1)（MIT）、[actionlint 1.7.9](https://github.com/rhysd/actionlint/releases/tag/v1.7.9)（MIT）和 [Playwright for Python](https://github.com/microsoft/playwright-python)（Apache-2.0）。这些工具均不随应用分发。
+- Windows 桌面互操作参考 [Job Object 扩展限制信息](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information)、[AssignProcessToJobObject](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-assignprocesstojobobject)、[DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)、[IShellLinkW](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ishelllinkw) 与 [GetFileSecurityW](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-getfilesecurityw)。操作系统实现不在基础包内。
+- [Inkscape 1.4](https://inkscape.org/release/inkscape-1.4/)（GPL）和 [ImageMagick 7.1.1-43](https://imagemagick.org/script/license.php)（ImageMagick License）仅用于将项目自己的 `yeartrace/static/mark.svg` 转为安装版的多尺寸图标。
+- 构建验证环境使用 [Debian Wine 10.0](https://packages.debian.org/trixie/wine64) 兼容层（LGPL 系列）、[PowerShell 7.7.1](https://github.com/PowerShell/PowerShell/releases/tag/v7.7.1)（MIT）、[actionlint 1.7.9](https://github.com/rhysd/actionlint/releases/tag/v1.7.9)（MIT）和 [Playwright for Python 1.66.1](https://pypi.org/project/playwright/1.66.1/)（Apache-2.0）。这些工具均不随应用分发。
 - [actions/checkout](https://github.com/actions/checkout)、[actions/setup-python](https://github.com/actions/setup-python)、[actions/setup-go](https://github.com/actions/setup-go)、[actions/upload-artifact](https://github.com/actions/upload-artifact) 仅用于 CI。工作流锁定各自动作完整提交号，运行令牌仅读取仓库。可选 SDK 与浏览器联调使用独立的临时运行环境，其传递依赖不进入基础包。

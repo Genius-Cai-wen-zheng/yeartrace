@@ -48,6 +48,13 @@ class WindowsReleaseTests(unittest.TestCase):
         self.exe = self.zip.parent / "YearTrace-Setup-x64.exe"
         self.unpack = folder / "解压 安装"
         with zipfile.ZipFile(self.zip) as z:
+            self.assertNotIn("app/docs/reference.md", {path.casefold() for path in z.namelist()})
+            self.assertEqual(
+                [path for path in z.namelist() if path.startswith("app/docs/assets/")],
+                ["app/docs/assets/review.png"],
+            )
+            self.assertIn("app/tests/test_media_fixtures/README.md", z.namelist())
+            self.assertIn("app/tests/test_media_fixtures/MeloTTS-LICENSE.txt", z.namelist())
             z.extractall(self.unpack)
         self.command = self.root / "app" / "runtime" / "python.exe"
 
@@ -71,6 +78,33 @@ class WindowsReleaseTests(unittest.TestCase):
     def batch(self, script, *args, cwd=None, expected=0):
         return self.execute(self.env["COMSPEC"], "/d", "/c", script, *args, cwd=cwd, expected=expected)
 
+    @unittest.skipUnless(
+        os.environ.get("YEARTRACE_TEST_BOOTSTRAP") == "1",
+        "requires native Windows PowerShell with permission to run local scripts",
+    )
+    def test_powershell_local_bootstrap_and_diagnostic(self):
+        program = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        self.execute(
+            program,
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            self.exe.parent / "Install-YearTrace.ps1",
+            "-PackagePath",
+            self.exe,
+            "-Sha256",
+            hashlib.sha256(self.exe.read_bytes()).hexdigest(),
+            "-SkipMcp",
+            "-SkipSkill",
+            "-SkipShortcuts",
+        )
+        self.assertTrue(self.command.exists())
+        self.assertFalse(self.config.exists())
+        self.assertFalse(self.menu.exists())
+        self.assertFalse((self.wb / "skills").exists())
+        self.batch("Uninstall.cmd", "--quiet", "--purge-data", "--confirm-purge")
+        self.assertFalse(self.root.exists())
+
     def test_setup_repair_cli_mcp_and_removal(self):
         names = set()
         for line in (self.zip.parent / "SHA256SUMS.txt").read_text("ascii").splitlines():
@@ -90,6 +124,12 @@ class WindowsReleaseTests(unittest.TestCase):
             self.assertEqual(contents[:20].hex(), "4c0000000114020000000000c000000000000046")
         self.assertTrue((self.root / "Demo.cmd").is_file())
         self.assertFalse(self.data.exists(), "setup probed real user data")
+        self.assertTrue((self.root / "app/models/Check-Models.cmd").exists())
+        report = self.execute(
+            self.command, "-I", "-B", "-X", "utf8", "-m", "yeartrace.media.check", "--json", expected=1
+        )
+        self.assertFalse(json.loads(report)["ok"])
+        self.assertFalse(self.data.exists(), "recognition check should not create an index")
         self.assertFalse(any(self.temp.glob("YearTrace-setup-*")))
         self.assertTrue((self.wb / "skills" / "yeartrace" / "SKILL.md").exists())
         with zipfile.ZipFile(self.root / "YearTrace-Skill.zip") as skill:

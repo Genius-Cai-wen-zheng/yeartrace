@@ -115,6 +115,7 @@ function Assert-YearTraceInstaller {
 $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 $folder = $null
 $installer = $null
+$guard = $null
 try {
     if (-not $VerifyOnly -and (-not $windows -or -not [Environment]::Is64BitOperatingSystem)) {
         throw '请在 Windows 10/11 x64 上安装。'
@@ -142,6 +143,8 @@ try {
         $installer = (Resolve-Path -LiteralPath $PackagePath).ProviderPath
         if ($installer.StartsWith('\\')) { throw '请先将安装包保存到本机。' }
     }
+    # Hold the file read-only across verification and launch. Do not permit replacement in between.
+    $guard = [IO.File]::Open($installer, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     Assert-YearTraceInstaller -Path $installer -Expected $Sha256
     Write-Output '年迹安装包 SHA-256 和 Windows x64 格式检查通过。'
     if ($VerifyOnly) { return }
@@ -160,6 +163,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '安装后的本地诊断未通过。' }
     Write-Output '请重启 WorkBuddy 并核对年迹技能和 MCP 连接器。请由本人在本地网页完成资料授权。'
 } finally {
+    if ($guard) { $guard.Dispose() }
     if ($folder) {
         if ($installer -and [IO.File]::Exists($installer)) { [IO.File]::Delete($installer) }
         [IO.Directory]::Delete($folder)

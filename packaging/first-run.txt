@@ -5,9 +5,10 @@
 2. 使用当前 Windows 用户权限安装，无需管理员、系统 Python、Node 或 API Key。
    默认尝试写入当前用户的 .workbuddy 技能目录和 MCP 配置。原有同名配置若冲突会保留。
    安装成功后重启 WorkBuddy，输入「用年迹帮我先理清今年做过的工作」。
-3. 从 %LOCALAPPDATA%\YearTrace\YearTrace.cmd 开始。首次只选你有权访问的来源。
-   本地网页运行时保留控制台。关闭控制台即可停止本地服务。
-   不自动搜寻微信、上传姓名或分享全年记录。授权给 WorkBuddy 的结果可能经云端处理。
+3. 在开始菜单搜索「年迹演示」练习，也可从「年迹 YearTrace」打开个人资料库。
+   若没有开始菜单入口，双击 %LOCALAPPDATA%\YearTrace 下的 Demo.cmd 或 YearTrace.cmd。
+   本地网页运行时保留控制台。完成后点网页「退出服务」，只关闭浏览器不会停止服务。
+   首次只选你有权访问的来源。授权给 WorkBuddy 的结果可能经云端处理。
 4. 离线识别模型为可选组件，单独下载并校验。诊断请双击 Diagnose.cmd。
    关闭正在使用的年迹和 WorkBuddy 后，重新运行安装可修复或升级。
    Uninstall.cmd 默认保留数据。完整清理、企业管理和命令行说明见 app\docs\windows.md。

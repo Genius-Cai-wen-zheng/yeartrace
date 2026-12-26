@@ -54,6 +54,20 @@ def read_control_file(path: Path) -> bytes:
     return data
 
 
+def mcp_config_bytes(path: Path) -> bytes:
+    """Do not turn encrypted, shared or offline settings into a new local plaintext file."""
+    plain(path)
+    info = path.stat()
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_nlink > 1
+        or getattr(info, "st_file_attributes", 0)
+        & (stat.FILE_ATTRIBUTE_ENCRYPTED | stat.FILE_ATTRIBUTE_OFFLINE)
+    ):
+        raise ValueError("MCP 配置需为普通、未加密、非硬链接的本机文件")
+    return read_control_file(path)
+
+
 def encode(data: object) -> bytes:
     return (json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
 
@@ -312,9 +326,12 @@ def skill_zip(folder: Path) -> bytes:
     return data.getvalue()
 
 
-def batch(lines: str) -> bytes:
+def batch(lines: str, *, leave_install_dir: bool = False) -> bytes:
+    # SETLOCAL restores the current directory at EXIT. On Windows the uninstall
+    # command may have been launched with its soon-to-be-removed folder as cwd.
+    before_scope = 'cd /d "%LOCALAPPDATA%" || exit /b 1\n' if leave_install_dir else ""
     return (
-        ("@echo off\nsetlocal DisableDelayedExpansion\n" + lines.strip() + "\n")
+        ("@echo off\n" + before_scope + "setlocal DisableDelayedExpansion\n" + lines.strip() + "\n")
         .replace("\n", "\r\n")
         .encode("ascii")
     )
@@ -335,12 +352,30 @@ if errorlevel 1 pause
 """),
         "Diagnose.cmd": batch(f"{setup} diagnose %*\nexit /b %errorlevel%"),
         "Demo.cmd": batch(f"{python} -m yeartrace web --demo\nif errorlevel 1 pause"),
-        "Uninstall.cmd": batch(rf"""
+        # CMD reads the entire block before executing it, so it need not reopen
+        # the removed script. Propagate the installer's 0/1/2 status after cleanup.
+        "Uninstall.cmd": batch(
+            rf"""
 set "YT_REMOVE=%LOCALAPPDATA%\YearTrace-remove-%RANDOM%-%RANDOM%"
 {setup} prepare-remove "%YT_REMOVE%"
 if errorlevel 1 exit /b 1
-"%YT_REMOVE%\remove.cmd" %*
-"""),
+(
+"%YT_REMOVE%\runtime\python.exe" -I -B -X utf8 "%YT_REMOVE%\installer.py" uninstall %*
+if errorlevel 2 (
+    rmdir /s /q "%YT_REMOVE%"
+    exit /b 2
+)
+if errorlevel 1 (
+    rmdir /s /q "%YT_REMOVE%"
+    exit /b 1
+)
+rmdir /s /q "%YT_REMOVE%"
+if exist "%YT_REMOVE%" exit /b 1
+exit /b 0
+)
+""",
+            leave_install_dir=True,
+        ),
         "YearTrace-Skill.zip": skill_zip(app / SKILL),
         "mcp.json": encode({"mcpServers": {"yeartrace": mcp_entry(app)}}),
     }
@@ -357,16 +392,6 @@ def prepare_remove(temp: Path) -> None:
     try:
         shutil.copytree(SOURCE / "runtime", temp / "runtime")
         shutil.copyfile(SOURCE / "installer.py", temp / "installer.py")
-        script = batch(r"""
-cd /d "%LOCALAPPDATA%"
-"%~dp0runtime\python.exe" -I -B -X utf8 "%~dp0installer.py" uninstall %*
-set "YT_RC=%errorlevel%"
-(
-rmdir /s /q "%~dp0."
-exit /b %YT_RC%
-)
-""")
-        (temp / "remove.cmd").write_bytes(script)
     except BaseException:
         remove_tree(temp)
         raise
@@ -523,7 +548,7 @@ class Setup:
         if self.root in path.parents:
             raise ValueError("请选择应用目录之外的 WorkBuddy MCP 配置文件")
         plain(path)
-        original = read_control_file(path) if path.exists() else None
+        original = mcp_config_bytes(path) if path.exists() else None
         doc = strict_json(original) if original is not None else {}
         servers = mcp_servers(doc)
         entry = mcp_entry(self.app)
@@ -568,7 +593,7 @@ class Setup:
         plain(path)
         if not path.exists():
             return
-        original = read_control_file(path)
+        original = mcp_config_bytes(path)
         doc = strict_json(original)
         servers = mcp_servers(doc)
         if "yeartrace" not in servers:
@@ -578,6 +603,8 @@ class Setup:
             return
         if sha(original) == owner.get("after") and not owner.get("preserve_other_changes"):
             if owner.get("created"):
+                if mcp_config_bytes(path) != original:
+                    raise ValueError("连接器配置已并发修改，请手动核对")
                 path.unlink()
                 return
             name = owner.get("backup_name", path.name + ".yeartrace.bak")
@@ -586,6 +613,8 @@ class Setup:
             backup = path.with_name(name)
             plain(backup)
             if backup.is_file() and sha_file(backup) == owner.get("backup"):
+                if mcp_config_bytes(path) != original:
+                    raise ValueError("连接器配置已并发修改，请手动核对")
                 os.replace(backup, path)
                 return
         del servers["yeartrace"]
@@ -722,7 +751,7 @@ class Setup:
             plain(path)
             if (
                 not path.exists()
-                or mcp_servers(strict_json(read_control_file(path))).get("yeartrace") != record["entry"]
+                or mcp_servers(strict_json(mcp_config_bytes(path))).get("yeartrace") != record["entry"]
             ):
                 self.warn("WorkBuddy 配置项已更改或丢失。可从原安装包重试安装")
         subprocess.run([mcp_entry(self.app)["command"], *CLI, "doctor"], check=True, timeout=90)
