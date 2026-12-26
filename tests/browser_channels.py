@@ -219,6 +219,33 @@ def run(chromium: str | None, width: int) -> None:
             require(
                 call("search", conversation=hidden)["isError"], "Explicit out-of-scope query accepted"
             )
+
+        # No confirmed facts exist. The browser blocks an unchecked submit,
+        # and a preview is read-only even if the checkbox has been selected.
+        expect(grant.locator("#scope")).to_have_value("confirmed")
+        ack = grant.locator("[name=ack]")
+        expect(ack).not_to_be_checked()
+        grant.locator("button[type=submit]").click()
+        require(ack.evaluate("el => el.validity.valueMissing"), "Missing consent was accepted")
+        require(not call("search")["isError"], "Incomplete form revoked access")
+        ack.check()
+        require("当前范围共 0 条" in preview(), "Expected an empty confirmation preview")
+        require(not call("search")["isError"], "Preview changed access")
+        failed = submit("#grant", "grant", status=400)
+        require("已撤销原授权" in failed["error"], "Missing replacement warning")
+        expect(page.locator("#toast")).to_contain_text("已撤销原授权")
+        expect(page.locator("#agentPrompt")).not_to_be_attached()
+        expect(page.locator('[data-a="revoke"]')).not_to_be_attached()
+        expect(ack).not_to_be_checked()
+        require(call("search")["isError"], "Failed replacement left prior evidence visible")
+        require(call("confirmed")["isError"], "Failed replacement granted new access")
+
+        # Restore a valid grant before exercising the explicit revoke action.
+        nav("channels")
+        expect(chosen).to_contain_text("已选 1 个会话")
+        choose_mode("evidence", [group_id])
+        consent("evidence", 2)
+        require(not call("search")["isError"], "Valid replacement cannot be restored")
         with page.expect_response(origin + "/api/revoke") as revoked:
             page.locator('[data-a="revoke"]').click()
         require(revoked.value.status == 200, "Revoke failed")

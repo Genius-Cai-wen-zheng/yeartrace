@@ -212,7 +212,21 @@ def dispatch(server, route, p):
         if route == "preview":
             return bridge.preview(c, p)
         if route == "grant":
-            return bridge.grant(c, p)
+            if p.get("ack") is not True:
+                raise ValueError("须由本人确认模型服务处理范围")
+            # A confirmed replacement must never silently keep a broader grant
+            # when the new filters match nothing or are invalid. Keep preview
+            # and unconfirmed requests entirely outside this transaction.
+            c.execute("BEGIN IMMEDIATE")
+            previous = bool(bridge._active(c))
+            try:
+                return bridge.grant(c, p)
+            except (ValueError, TypeError, KeyError, OverflowError) as exc:
+                bridge.revoke(c)
+                c.commit()
+                reason = str(exc)[:120] if isinstance(exc, ValueError) else "请检查授权范围与年份"
+                notice = "已撤销原授权，未开放新范围" if previous else "未开放资料"
+                raise ValueError(f"{reason}。{notice}。") from None
         if route == "revoke":
             bridge.revoke(c)
             return {"ok": True}
@@ -225,6 +239,12 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.connection.settimeout(12)
+
+    def handle(self):
+        # Closing or navigating away from a page can interrupt header/body writes.
+        # Do not log partial loopback requests or respond again on a dead socket.
+        with contextlib.suppress(ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            super().handle()
 
     def log_message(self, *args):
         pass
@@ -275,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400)
             result = dispatch(self.server, self.path[5:], params)
             self._send(200, db.dump(result).encode())
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except Exception as e:  # noqa: BLE001 - never expose a traceback or credentials to the page.
             msg = (

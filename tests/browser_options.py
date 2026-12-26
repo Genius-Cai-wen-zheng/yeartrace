@@ -53,13 +53,17 @@ def run(chromium, width):
             patch.object(licensing.protection, "unseal_local", side_effect=lambda x: x[7:])
         )
         resources.enter_context(patch.object(licensing, "_verify", side_effect=verified))
-        page, home, _origin, nav, submit = resources.enter_context(local_site(chromium, width))
+        page, home, origin, nav, submit = resources.enter_context(local_site(chromium, width))
         nav("privacy")
         page.locator('[data-a="licenseStatus"]').click()
         modal = page.locator("#modal")
         expect(modal).to_contain_text("需要有效的本机授权凭证")
         require(not (home / "licensing").exists(), "Opening the dialog created a request")
-        page.locator('[data-a="licenseRequest"]').click()
+        with page.expect_response(origin + "/api/license") as response:
+            page.locator('[data-a="licenseRequest"]').click()
+        if response.value.status != 200:
+            error = response.value.json().get("error", "no details")
+            raise AssertionError(f"Local request rejected (HTTP {response.value.status}): {error}")
         expect(page.locator("#licenseCode")).to_contain_text("YT1-")
         for action, expected, status in (
             ("renew", "渠道记录为自动续费", 200),

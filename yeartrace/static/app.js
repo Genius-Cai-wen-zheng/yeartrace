@@ -151,7 +151,7 @@ async function api(route, p = {}) {
     headers: { 'Content-Type': 'application/json', 'X-YearTrace': token || '' },
     body: JSON.stringify(p),
   });
-  if (r.status === 403) throw Error('本次打开凭证已失效。请使用年迹启动命令 YearTrace.cmd重新打开本机网页。');
+  if (r.status === 403) throw Error('本次打开凭证已失效。请使用年迹启动命令 YearTrace.cmd 重新打开本机网页。');
   const json = await r.json();
   if (!r.ok) throw Error(json.error || '操作未完成');
   return json;
@@ -1345,7 +1345,7 @@ function privacyPage() {
     year +
     ' 年</h2>' +
     notice(
-      'WorkBuddy 等 Agent 可能将返回内容发送给所选模型服务。本机连接这份资料库的所有 MCP 会话共享授权和额度，切换账号前请撤销。重新授权会替换旧范围。',
+      'WorkBuddy 等 Agent 可能将返回内容发送给所选模型服务。本机连接这份资料库的所有 MCP 会话共享授权和额度，切换账号前请撤销。确认替换时，若新范围无效或没有资料，原授权也会撤销。预览不改变授权。',
       'warn',
     ) +
     field(
@@ -2422,7 +2422,12 @@ async function formAction(form) {
   }
   if (form.id === 'grant') {
     setScope(f);
-    await api('grant', f);
+    try {
+      await api('grant', f);
+    } catch (err) {
+      if (page === 'privacy') await go('privacy');
+      throw err;
+    }
     await go('privacy');
     toast('已按所选范围临时授权');
     return;

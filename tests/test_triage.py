@@ -3,9 +3,10 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from yeartrace import bridge, chats, db, mcp, triage
+from yeartrace import bridge, chats, db, mcp, triage, web
 
 
 class Directory(unittest.TestCase):
@@ -125,6 +126,45 @@ class Directory(unittest.TestCase):
         for offset in (0, 1000):
             hidden = bridge.search(self.home, year=2025, query="私人消息", offset=offset)
             self.assertEqual(hidden["total"], 0)
+
+    def test_web_preview_and_unconfirmed_replacements_keep_grant_and_budget(self):
+        server = SimpleNamespace(home=self.home)
+        web.dispatch(server, "grant", self.cfg | {"channels": ["C1", "C4"], "budget": 2})
+        original = self.index(limit=1)
+        self.assertEqual(original["remaining"], 1)
+        empty = {"year": 2025, "scope": "confirmed", "ack": True}
+        self.assertEqual(web.dispatch(server, "preview", empty)["count"], 0)
+        with self.assertRaises(ValueError):
+            web.dispatch(server, "preview", self.cfg | {"channels": ["C2"]})
+        self.assertEqual(self.index(limit=1), original)
+        # Only the actual JSON boolean true can authorize replacement.
+        for value in ({}, {"ack": False}, {"ack": 1}, {"ack": "true"}, {"ack": None}):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError) as failure:
+                    web.dispatch(server, "grant", {"year": 2025, "scope": "evidence"} | value)
+                self.assertNotIn("已撤销原授权", str(failure.exception))
+                self.assertEqual(self.index(limit=1), original)
+        self.assertEqual(self.index(limit=1, offset=1)["remaining"], 0)
+
+    def test_web_confirmed_replacement_failure_revokes_persisted_grant(self):
+        server = SimpleNamespace(home=self.home)
+        for change in (
+            {"year": 2025, "scope": "confirmed"},
+            {"year": 2025, "scope": "evidence", "channels": ["C2"]},
+            {"year": 2025, "scope": "catalog", "budget": 0},
+            {"scope": "evidence"},
+        ):
+            with self.subTest(change=change):
+                web.dispatch(server, "grant", self.cfg | {"channels": ["C4"]})
+                self.assertEqual(self.index()["total"], 1)
+                with self.assertRaisesRegex(ValueError, "已撤销原授权"):
+                    web.dispatch(server, "grant", change | {"ack": True})
+                # Verify the change from a new DB connection after the error.
+                self.assertFalse(web.dispatch(server, "status", {})["authorized"])
+                with self.assertRaises(ValueError):
+                    self.index()
+                with self.assertRaises(ValueError):
+                    bridge.search(self.home, year=2025)
 
     def test_only_user_can_select_catalog_and_samples(self):
         self.grant(channels=["C4"])

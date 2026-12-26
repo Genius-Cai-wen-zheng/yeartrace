@@ -183,8 +183,22 @@ def _verify_handle(file, path: Path):
     )
     buf = ct.create_unicode_buffer(32768)
     length = final(handle, buf, len(buf), 0)
-    if not 0 < length < len(buf) or Path(buf.value.removeprefix("\\\\?\\")) != path:
+    if not 0 < length < len(buf):
         raise ValueError(_BAD_PATH)
+    actual = Path(buf.value.removeprefix("\\\\?\\"))
+    if actual == path:
+        return
+    # Some Windows profiles use a DOS 8.3 alias in TEMP. An open handle
+    # reports its long name. Expand *only* an ordinary, verified parent
+    # directory with the OS API; never resolve a symlink or junction here.
+    if "~" not in str(path.parent) or actual.name != path.name:
+        raise ValueError(_BAD_PATH)
+    _check_directory(path.parent)
+    expand = _kernel("GetLongPathNameW", ct.c_uint32, ct.c_wchar_p, ct.c_wchar_p, ct.c_uint32)
+    length = expand(str(path.parent), buf, len(buf))
+    if not 0 < length < len(buf) or Path(buf.value) / path.name != actual:
+        raise ValueError(_BAD_PATH)
+    _check_directory(actual.parent)
 
 
 def _create(path: Path):

@@ -438,6 +438,7 @@ def action(home, ix, command, **data):
             state = "paused"
         elif command == "cancel" and state in OPEN:
             state = "cancelled"
+            cfg.pop("approved", None)
             note = "已停止排队，正在进行的单项可能仍会完成"
             c.execute(
                 "UPDATE tasks SET state='cancelled' WHERE job=? AND state IN ('pending','quoted')",
@@ -446,6 +447,10 @@ def action(home, ix, command, **data):
         elif command == "resume" and state == "paused":
             state = "queued"
         elif command == "retry" and state in ("done", "failed", "cancelled"):
+            if c.execute(
+                "SELECT 1 FROM tasks WHERE job=? AND state='processing' LIMIT 1", (ix,)
+            ).fetchone():
+                raise ValueError("上一项仍在处理，请等待它结束并核对结果后再手动重试。")
             if j["module"] == "chat":
                 cfg.update(total=None, done=0, failed=0, skipped=0, position=0)
                 c.execute("DELETE FROM tasks WHERE job=?", (ix,))
@@ -531,8 +536,14 @@ def action(home, ix, command, **data):
 def recover(c):
     """Called only by the worker holding the directory lock."""
     c.execute("BEGIN IMMEDIATE")
-    c.execute("""UPDATE tasks SET state='failed',message='上次上传中断，计费未知；请核对账单后手动重试'
-                 WHERE state='processing' AND charged>0""")
+    c.execute("""UPDATE tasks SET state='failed',message='上次上传中断，计费未知。请核对账单后手动重试'
+                 WHERE state IN ('processing','pending','quoted') AND charged>0""")
+    # A cancellation can commit while a worker still owns one item. Older
+    # versions also recovered that item to pending under a cancelled parent,
+    # which silently excluded it from a subsequent manual cloud retry.
+    c.execute("""UPDATE tasks SET state='cancelled',message='已取消，未完成的项目可手动重试'
+                 WHERE job IN (SELECT id FROM jobs WHERE state='cancelled')
+                   AND state IN ('processing','pending','quoted') AND charged=0""")
     c.execute("UPDATE tasks SET state='pending' WHERE state='processing'")
     for r in c.execute("SELECT * FROM jobs WHERE state IN ('running','queued','paused')"):
         cfg = json.loads(r["config"])

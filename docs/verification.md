@@ -27,6 +27,8 @@
 
 `0c2d432` 的[Windows 全部 7 个作业](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51928465581)和[Windows / Ubuntu 浏览器](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51928465785)均通过，含原生模型推理、处理队列与缓存、SDK、试用版安装及隔离的临时订阅测试。该轮浏览器为每个平台七组脚本、每组两种宽度。后来又加了 `browser_options.py`，覆盖模拟的续期、取消、拒绝旧凭证、撤销、GPU 许可与取消下载。以上是分阶段记录。最终发布版本请核对 Release 页上的提交号和同一提交运行链接，不能把某次历史结果代替新版本验证。
 
+`a2ea3ef` 的[原生构建、安装、商用凭证验证、SDK 和 CPU 识别](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51929502082)通过。包含 Windows 2022 和 2025 上的合成窗口标签测试、目录联接拒绝，以及第二次离线重建的 6 个文件逐项比对。[独立浏览器测试](https://github.com/Genius-Cai-wen-zheng/yeartrace/actions/runs/51929502275)中 Ubuntu 通过，Windows 未出现模拟申请码，未把这版作为交付版。后续为 Windows 短目录名和已打开文件的核对增加测试，核验失败仍拒绝写入。
+
 ## 低资源和规模
 
 Linux x64、CPython 3.12 单次合成基准在进程虚拟地址空间上限 256 MiB 下，按 23 组会话写入 100,000 条 JSONL。首轮导入 27.439 秒，同路径重复导入 3.996 秒，年度总览 0.964 秒。查询「年度验收通过」得到 125 条，耗时 0.008 秒。按来源汇总出 23 个会话用时 0.357 秒，建立无正文目录快照 0.339 秒，只为一个 C 编号的 4,348 条证据生成授权快照 0.496 秒。建立无会话限制的授权快照 0.221 秒，MCP 第一页 0.261 秒，按关键词检索 0.330 秒。进程峰值 RSS 32,864 KiB，SQLite 主文件约 131 MiB。数据生成、磁盘缓存、语音图片推理和客户端展示未计入导入耗时。实际数据的文本长度、媒体数量、索引位置与存储介质会改变结果。

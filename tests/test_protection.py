@@ -241,6 +241,29 @@ class ProtectionTests(unittest.TestCase):
         self.assertFalse(state["dpapi_available"])
         self.assertIsNone(unknown["index_encrypted"])
 
+    @unittest.skipUnless(os.name == "nt", "Windows path aliases")
+    def test_windows_dos_parent_supports_same_file_only(self):
+        import ctypes as ct
+
+        folder = self.root / "yeartrace temporary parent with spaces"
+        folder.mkdir()
+        short = p._kernel("GetShortPathNameW", ct.c_uint32, ct.c_wchar_p, ct.c_wchar_p, ct.c_uint32)
+        out = ct.create_unicode_buffer(32768)
+        length = short(str(folder), out, len(out))
+        if not 0 < length < len(out) or "~" not in out.value:
+            self.skipTest("No 8.3 alias on this volume")
+        alias = Path(out.value)
+        self.assertTrue(alias.samefile(folder))
+        name = "test.dpapi"
+        with (alias / name).open("xb") as stream:
+            p._verify_handle(stream, alias / name)
+            with self.assertRaises(ValueError):
+                p._verify_handle(stream, alias / "wrong.dpapi")
+        other = self.root / "different directory"
+        other.mkdir()
+        with (other / name).open("xb") as stream, self.assertRaises(ValueError):
+            p._verify_handle(stream, alias / name)
+
     @unittest.skipUnless(os.name == "nt", "需要 Windows DPAPI")
     def test_windows_dpapi_export_restore_with_real_files(self):
         status = p.status(self.home)

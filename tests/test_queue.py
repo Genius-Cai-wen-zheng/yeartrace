@@ -12,6 +12,10 @@ from yeartrace import bridge, db, jobs, providers, review, vault, web
 SAMPLE_PNG = (Path(__file__).with_name("test_media_fixtures") / "report.png").read_bytes()
 
 
+class WorkerInterrupted(BaseException):
+    """Escape the worker's per-item Exception handler, like abrupt process exit."""
+
+
 class Queue(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -218,6 +222,93 @@ class Queue(unittest.TestCase):
         self.approve(ix, cap=30)
         self.assertEqual(self.run_job(ix)["reserved"], 30)
         self.assertEqual(call.call_count, 1)
+
+    def interrupt_on_cancel(self, ix):
+        def interrupt(*args, **kwargs):
+            jobs.action(self.home, ix, "cancel")
+            # Copying a manifest before the in-flight item finishes would omit it.
+            with self.assertRaisesRegex(ValueError, "仍在处理"):
+                jobs.action(self.home, ix, "retry")
+            raise WorkerInterrupted()
+
+        return interrupt
+
+    def recover_cancelled(self, ix):
+        with db.connect(self.home) as c:
+            jobs.recover(c)
+            first = jobs.items(c, ix)
+            jobs.recover(c)
+            self.assertEqual(first, jobs.items(c, ix))
+        self.assertFalse(jobs.run_one(self.home, ix=ix))
+        self.assertEqual(first["job"]["state"], "cancelled")
+        for key in ("pending", "processing", "quoted"):
+            self.assertEqual(first["job"]["stats"][key], 0)
+        return first
+
+    def test_cancel_then_crash_before_reservation_retries_all_only_after_new_review(self):
+        self.prepare()
+        self.mock_cloud()
+        ix = self.cloud()
+        self.run_job(ix)
+        self.approve(ix)
+        with (
+            patch.dict(providers._ADAPTERS, tencent=self.interrupt_on_cancel(ix)),
+            self.assertRaises(WorkerInterrupted),
+        ):
+            jobs.run_one(self.home, ix=ix)
+        page = self.recover_cancelled(ix)
+        self.assertEqual(page["job"]["stats"]["cancelled"], 2)
+        self.assertEqual(page["job"]["reserved"], 0)
+        retry = jobs.action(self.home, ix, "retry")
+        self.assertNotEqual(retry, ix)
+        self.assertEqual(self.run_job(retry)["stats"]["quoted"], 2)
+        self.post.assert_not_called()
+        self.approve(retry)
+        self.assertEqual(self.run_job(retry)["reserved"], 30)
+        self.assertEqual(self.post.call_count, 2)
+
+    def test_cancel_then_crash_after_reservation_preserves_unknown_spend(self):
+        self.prepare()
+        self.mock_cloud()
+        ix = self.cloud()
+        self.run_job(ix)
+        self.approve(ix)
+        self.post.side_effect = self.interrupt_on_cancel(ix)
+        with self.assertRaises(WorkerInterrupted):
+            jobs.run_one(self.home, ix=ix)
+        page = self.recover_cancelled(ix)
+        self.assertEqual(page["job"]["reserved"], 15)
+        self.assertEqual(page["job"]["estimated"], "0.15")
+        self.assertEqual(
+            [("failed", 15), ("cancelled", 0)], [(t["state"], t["charged"]) for t in page["results"]]
+        )
+        self.assertIn("计费未知", page["results"][0]["message"])
+        retry = jobs.action(self.home, ix, "retry")
+        self.assertEqual(self.run_job(retry)["stats"]["quoted"], 2)
+        self.assertEqual(self.job(retry)["reserved"], 0)
+        self.post.assert_called_once()
+        self.assertEqual(self.job(ix)["reserved"], 15)
+
+    def test_cancelled_local_crash_and_legacy_pending_tasks_require_manual_retry(self):
+        self.prepare(3)
+        ix = self.enqueue("ocr")
+        recognize = self.mock("media.recognize", side_effect=self.interrupt_on_cancel(ix))
+        with self.assertRaises(WorkerInterrupted):
+            jobs.run_one(self.home, ix=ix)
+        # Legacy builds could leave pending tasks under a cancelled parent.
+        with db.connect(self.home) as c:
+            c.execute(
+                "UPDATE tasks SET state='pending' WHERE id=(SELECT max(id) FROM tasks WHERE job=?)",
+                (ix,),
+            )
+        page = self.recover_cancelled(ix)
+        self.assertEqual(page["job"]["stats"]["cancelled"], 3)
+        recognize.assert_called_once()
+        recognize.side_effect = None
+        recognize.return_value = {"status": "ok", "text": "工作报告", "engine": "mock"}
+        self.assertEqual(jobs.action(self.home, ix, "retry"), ix)
+        self.assertEqual(self.run_job(ix)["stats"]["done"], 3)
+        self.assertEqual(recognize.call_count, 4)
 
     def test_replaced_file_never_sent(self):
         self.prepare(1)
