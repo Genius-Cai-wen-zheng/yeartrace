@@ -1,0 +1,4 @@
+{"time":"2025-03-18 09:00:00","id":"101","chat":"春季发布组","chat_type":"group","sender":"林舟","text":"请核对 春季交付清单-v1.md 的范围。","type":"文件","attachment":"春季交付清单-v1.md","project":"春季发布"}
+{"time":"2025-03-18 09:15:00","id":"102","chat":"春季发布组","chat_type":"group","sender":"我","text":"已经核对清单，仍有两个项目需要确认。","type":"引用","reply_to":"101","project":"春季发布"}
+{"time":"2025-03-21 14:20:00","id":"103","chat":"林舟","chat_type":"private","sender":"我","recipient":"林舟","text":"转发评审结果，请看调整项。","type":"转发","forwarded":[{"sender":"许宁","text":"同意先试点，最终日期待确认。"}],"project":"春季发布"}
+{"time":"2025-06-01 10:12:00","id":"104","chat":"林舟","chat_type":"private","sender":"林舟","recipient":"我","type":"语音","attachment":"说明.silk","project":"春季发布"}

@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yeartrace"
+version = "0.1.0"
+description = "年迹 · 本地年度工作证据整理与回顾"
+requires-python = ">=3.12"
+dependencies = ["pypdf==6.21.4"]
+[project.scripts]
+yeartrace = "yeartrace.__main__:main"
+[tool.setuptools.packages.find]
+include = ["yeartrace*"]
+[tool.setuptools.package-data]
+yeartrace = ["static/*"]
+[tool.ruff]
+line-length = 104

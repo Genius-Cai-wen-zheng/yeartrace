@@ -1,0 +1,148 @@
+name: Windows build and verification
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: Download pinned CPU models and run local recognition on synthetic fixtures
+        type: boolean
+        default: false
+      sdk:
+        description: Also check interoperability with MCP Python SDK 1.x and 2.x
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  tests:
+    name: Offline tests (${{ matrix.os }}, CPython ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            python: "3.12"
+          - os: windows-2025
+            python: "3.14"
+          - os: ubuntu-latest
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install hash-pinned PDF dependency
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r packaging/test-requirements.txt
+      - name: Unit and integration tests on synthetic data
+        run: python -m unittest discover -s tests -v
+
+  windows-package:
+    name: Build and install EXE and ZIP
+    needs: tests
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: Download pinned inputs and build Windows distributions
+        run: python packaging/build_windows.py
+      - name: Verify the bootstrap on Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $exe = Join-Path $PWD 'dist\YearTrace-Setup-x64.exe'
+          $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          & .\dist\Install-YearTrace.ps1 -PackagePath $exe -Sha256 $sha -VerifyOnly
+          $rejected = $false
+          try {
+            & .\dist\Install-YearTrace.ps1 -PackagePath $exe -Sha256 ('0' * 64) -VerifyOnly
+          } catch {
+            $rejected = $true
+          }
+          if (-not $rejected) { throw "Incorrect digest was accepted" }
+      - name: Verify native install, Office and PDF worker limits, MCP, recovery and removal
+        env:
+          YEARTRACE_TEST_DIST: ${{ github.workspace }}\dist
+        run: python tests/test_install_windows.py -v
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: YearTrace-Windows-x64
+          path: |
+            dist/YearTrace-Setup-x64.exe
+            dist/YearTrace-Windows-x64.zip
+            dist/Install-YearTrace.ps1
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  cpu-models:
+    name: Local CPU recognition (opt-in)
+    if: github.event_name == 'workflow_dispatch' && inputs.models
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install CPU model files in a temporary database root
+        env:
+          YEARTRACE_HOME: ${{ runner.temp }}\yeartrace-model-check
+        run: |
+          python -m yeartrace models install --component all
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m yeartrace models install --component whisper
+      - name: Run offline inference tests
+        env:
+          YEARTRACE_HOME: ${{ runner.temp }}\yeartrace-model-check
+          YEARTRACE_TEST_MODELS: ${{ runner.temp }}\yeartrace-model-check\models
+          YEARTRACE_TEST_WHISPER: "1"
+        run: python -m unittest discover -s tests -p "test_media_real.py" -v
+
+  mcp-sdk:
+    name: MCP SDK ${{ matrix.sdk }} (opt-in)
+    if: github.event_name == 'workflow_dispatch' && inputs.sdk
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ["1.30.0", "2.4.1"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install SDK only in the temporary CI interpreter
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r packaging/test-requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install --only-binary=:all: "mcp==${{ matrix.sdk }}"
+      - name: Check stdio protocol against the official SDK
+        run: python tests/test_mcp_sdk.py

@@ -1,0 +1,358 @@
+"""Portable installer failure-path tests. The distribution tests run separately on Windows."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+
+def load(name):
+    file = Path(__file__).resolve().parents[1] / "packaging" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+setup = load("installer")
+builder = load("build_windows")
+
+
+class InstallationTests(unittest.TestCase):
+    def setUp(self):
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
+        self.temp = Path(temporary).resolve()
+        self.profile = self.temp / "年迹 个人"
+        self.root = self.profile / "AppData" / "Local" / "YearTrace"
+        self.app = self.root / "app"
+        self.wb = self.profile / ".workbuddy"
+        self.wb.mkdir(parents=True)
+        self.config = self.wb / "mcp.json"
+        self.backup = self.wb / "mcp.json.yeartrace.bak"
+        self.skill = self.wb / "skills" / "yeartrace"
+        self.source = self.temp / "release"
+        self.fixture("0.1.0")
+        self.probe = self.enterContext(patch.object(setup, "smoke"))
+        self.output = self.enterContext(patch("builtins.print"))
+
+    def fixture(self, version):
+        files = {
+            "runtime/python.exe": b"fake",
+            "yeartrace/__main__.py": version.encode(),
+            "skills/yeartrace/SKILL.md": version.encode(),
+            "skills/yeartrace/manifest.yaml": b"name: yeartrace",
+        }
+        for name, data in files.items():
+            path = self.source / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(data)
+        manifest = {
+            "version": version,
+            "format": 1,
+            "product": "YearTrace",
+            "files": {k: setup.sha(v) for k, v in files.items()},
+        }
+        (self.source / setup.MANIFEST).write_bytes(setup.encode(manifest))
+
+    def owner(self):
+        return setup.Setup(self.root, self.profile, self.source)
+
+    def install(self, *, skip=False, path=None):
+        run = self.owner()
+        with run.exclusive():
+            run.install(config=None if skip else (path or self.config), skill=not skip)
+        return run
+
+    def uninstall(self, purge=False):
+        run = self.owner()
+        with run.exclusive():
+            run.uninstall(purge=purge)
+        return run
+
+    def test_first_install_and_idempotent_repair_keep_credentials_out_of_metadata(self):
+        original = b'\xef\xbb\xbf{\r\n "mcpServers":{"other":{"env":{"token":"never-print-this"}}}\r\n}'
+        self.config.write_bytes(original)
+        first = self.install()
+        self.assertEqual(first.warnings, [])
+        self.assertEqual(self.backup.read_bytes(), original)
+        merged = json.loads(self.config.read_bytes())
+        self.assertEqual(merged["mcpServers"]["yeartrace"], setup.mcp_entry(self.app))
+        self.assertEqual(merged["mcpServers"]["other"]["env"]["token"], "never-print-this")
+        self.assertNotIn("never-print-this", str(self.output.call_args_list))
+        for name in ("yeartrace-install.json", "mcp.json"):
+            self.assertNotIn(b"never-print-this", (self.root / name).read_bytes())
+        self.assertFalse((self.root / "data").exists())
+        (self.root / "Diagnose.cmd").unlink()
+        self.assertFalse(self.install().warnings)
+        self.assertTrue((self.root / "Diagnose.cmd").is_file())
+        self.assertEqual(self.backup.read_bytes(), original)
+        self.assertFalse(self.uninstall().warnings)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse(self.backup.exists())
+        self.assertFalse(self.skill.exists())
+        self.assertFalse(self.root.exists())
+
+    def test_skip_integrations_creates_manual_import_files(self):
+        self.install(skip=True)
+        self.assertFalse(self.skill.exists())
+        self.assertFalse(self.config.exists())
+        with zipfile.ZipFile(self.root / "YearTrace-Skill.zip") as archive:
+            self.assertEqual(
+                sorted(archive.namelist()), ["yeartrace/SKILL.md", "yeartrace/manifest.yaml"]
+            )
+        self.assertIn(b"yeartrace", (self.root / "mcp.json").read_bytes())
+
+    def test_config_parse_failures_do_not_rewrite_existing_json(self):
+        for raw in (
+            b'{"a": 1, "a": 2}',
+            b'{"bad":NaN}',
+            b"// comment\n{}",
+            b"[]",
+            b'{"mcpServers":null}',
+            b'{"mcpServers":{"YearTrace":{}}}',
+            b"\xff",
+            b"",
+        ):
+            with self.subTest(raw=raw):
+                self.config.write_bytes(raw)
+                self.assertTrue(self.install().warnings)
+                self.assertEqual(self.config.read_bytes(), raw)
+                self.assertFalse(self.backup.exists())
+
+    def test_unowned_entries_and_preexisting_skill_are_preserved(self):
+        entry = {"mcpServers": {"yeartrace": setup.mcp_entry(self.app)}}
+        self.config.write_bytes(setup.encode(entry))
+        shutil.copytree(self.source / "skills" / "yeartrace", self.skill)
+        self.install()
+        self.uninstall()
+        self.assertEqual(setup.strict_json(self.config.read_bytes()), entry)
+        self.assertTrue((self.skill / "SKILL.md").is_file())
+
+    def test_uninstall_retains_user_skill_changes_and_removes_only_its_server(self):
+        self.config.write_text('{"theme":"blue"}', encoding="utf8")
+        self.install()
+        document = setup.strict_json(self.config.read_bytes())
+        document["mcpServers"]["other"] = {"command": "local.exe"}
+        self.config.write_bytes(setup.encode(document))
+        (self.skill / "notes.md").write_text("my changes", encoding="utf8")
+        self.assertTrue(self.uninstall().warnings)
+        self.assertEqual(
+            setup.strict_json(self.config.read_bytes()),
+            {"theme": "blue", "mcpServers": {"other": {"command": "local.exe"}}},
+        )
+        self.assertTrue(self.backup.exists())
+        self.assertTrue((self.skill / "notes.md").exists())
+
+    def test_multiple_configs_with_manual_edits(self):
+        custom = self.temp / "project" / ".workbuddy" / "mcp.json"
+        self.install(path=custom)
+        self.install()
+        changed = b'{"mcpServers":{"yeartrace":{"command":"my-own.exe"}}}'
+        self.config.write_bytes(changed)
+        self.assertTrue(self.install().warnings)
+        self.assertTrue(self.uninstall().warnings)
+        self.assertFalse(custom.exists())
+        self.assertEqual(self.config.read_bytes(), changed)
+
+    def test_reinstall_after_removing_yeartrace_never_reverts_new_user_services(self):
+        # Replacing a generated file must not make it safe to delete the new user configuration.
+        self.install()
+        replacement = b'{"mcpServers":{"additional":{"command":"my-server.exe"}}}'
+        self.config.write_bytes(replacement)
+        self.install()
+        self.uninstall()
+        self.assertEqual(self.config.read_bytes(), replacement)
+        # A pre-existing backup from another install is never overwritten or consumed.
+        self.backup.write_bytes(b"private old backup")
+        self.assertFalse(self.install().warnings)
+        self.uninstall()
+        self.assertEqual(self.config.read_bytes(), replacement)
+        self.assertEqual(self.backup.read_bytes(), b"private old backup")
+        self.assertEqual(list(self.wb.glob("mcp.json.yeartrace.*.bak")), [])
+
+    def test_uninstall_preserves_changed_jsonc_and_continues(self):
+        self.install()
+        changed = b"// Hand-edited config\n{}"
+        self.config.write_bytes(changed)
+        self.assertTrue(self.uninstall().warnings)
+        self.assertFalse(self.app.exists())
+        self.assertEqual(self.config.read_bytes(), changed)
+
+    def test_access_control_failure_keeps_the_original_without_a_secret_copy(self):
+        original = b'{"mcpServers":{"other":{"env":{"api_token":"must-not-leak"}}}}'
+        self.config.write_bytes(original)
+        with patch.object(setup, "preserve_dacl", side_effect=PermissionError("ACL denied")):
+            self.assertTrue(self.install().warnings)
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse(self.backup.exists())
+        self.assertEqual(list(self.wb.glob(".yeartrace-*")), [])
+        self.assertNotIn("must-not-leak", str(self.output.call_args_list))
+
+    def test_overlarge_configuration_is_preserved_without_parsing(self):
+        with self.config.open("wb") as output:
+            output.truncate(5 * 1024**2)
+        self.assertTrue(self.install().warnings)
+        self.assertEqual(self.config.stat().st_size, 5 * 1024**2)
+        self.assertFalse(self.backup.exists())
+
+    def test_staging_failure_does_not_replace_installed_version(self):
+        self.install()
+        self.fixture("0.2.0")
+        self.probe.side_effect = RuntimeError("simulated failure")
+        with self.assertRaisesRegex(RuntimeError, "simulated"):
+            self.install()
+        self.assertEqual(setup.verify(self.app)["version"], "0.1.0")
+        self.assertFalse((self.root / "app.staging").exists())
+        self.probe.side_effect = None
+        self.install()
+        self.assertEqual(setup.verify(self.app)["version"], "0.2.0")
+        self.assertEqual((self.skill / "SKILL.md").read_text(encoding="utf8"), "0.2.0")
+
+    def test_recover_interrupted_upgrade_before_and_after_swap(self):
+        for after in (False, True):
+            with self.subTest(after=after):
+                first = self.install()
+                self.fixture("0.3.0" if after else "0.2.0")
+                first.state["pending"] = setup.sha((self.source / setup.MANIFEST).read_bytes())
+                first.save()
+                self.app.rename(self.root / "app.previous")
+                if after:
+                    shutil.copytree(self.source, self.app)
+                else:
+                    (self.root / "app.staging").mkdir()
+                self.assertFalse(self.install().warnings)
+                self.assertEqual(setup.verify(self.app), setup.verify(self.source))
+                for name in ("app.previous", "app.staging"):
+                    self.assertFalse((self.root / name).exists())
+
+    def test_tampered_source_is_rejected_before_smoke_test(self):
+        (self.source / "yeartrace" / "__main__.py").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "完整性"):
+            self.install()
+        self.probe.assert_not_called()
+        self.assertFalse(self.app.exists())
+        self.assertFalse(self.config.exists())
+
+    def test_manual_files_are_never_removed_by_repair_or_uninstall(self):
+        self.install()
+        personal = self.app / "我的材料.txt"
+        personal.write_text("personal", encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "额外文件"):
+            self.install()
+        with self.assertRaisesRegex(ValueError, "额外文件"):
+            self.uninstall()
+        self.assertEqual(personal.read_text(encoding="utf8"), "personal")
+        self.assertTrue(self.config.exists())
+
+    def test_archive_data_is_separate_from_the_managed_application(self):
+        self.install()
+        data = self.root / "data"
+        data.mkdir()
+        marker = data / "marker"
+        marker.write_bytes(b"preserve")
+        self.fixture("0.2.0")
+        self.install()
+        self.uninstall()
+        self.assertEqual(marker.read_bytes(), b"preserve")
+        self.uninstall(purge=True)
+        self.assertEqual(marker.read_bytes(), b"preserve")
+        self.install()
+        self.uninstall(purge=True)
+        self.assertFalse(marker.exists())
+
+    def test_unknown_directory_is_never_claimed(self):
+        self.app.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "安装记录"):
+            self.install()
+        self.uninstall(purge=True)
+        self.assertTrue(self.app.is_dir())
+
+    @unittest.skipIf(os.name == "nt", "symlink creation requires additional Windows privileges")
+    def test_refuse_symlinked_integration_or_data(self):
+        outside = self.temp / "outside"
+        outside.mkdir()
+        file = outside / "mcp.json"
+        file.write_bytes(b"{}")
+        self.config.symlink_to(file)
+        self.assertTrue(self.install().warnings)
+        self.assertEqual(file.read_bytes(), b"{}")
+        (self.root / "data").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "链接"):
+            self.uninstall(purge=True)
+        self.assertTrue(file.exists())
+
+    def test_refuse_traversal_and_concurrent_configuration_change(self):
+        with self.assertRaises(ValueError):
+            setup.plain(self.temp / ".." / "outside")
+        self.config.write_bytes(b'{"changed":true}')
+        with self.assertRaisesRegex(ValueError, "并发修改"):
+            setup.atomic(self.config, b'{"new":true}', previous=b"{}", compare=True)
+        self.assertEqual(self.config.read_bytes(), b'{"changed":true}')
+
+    def test_installation_lock_prevents_competing_writers(self):
+        with (
+            self.owner().exclusive(),
+            self.assertRaisesRegex(RuntimeError, "正在运行"),
+            self.owner().exclusive(),
+        ):
+            self.fail("competing installer should not acquire lock")
+
+
+class BuildTests(unittest.TestCase):
+    def test_source_inventory_covers_locked_windows_assets(self):
+        inventory = builder.source_inventory()
+        self.assertEqual(set(inventory["bundled"]), set(builder.SOURCES))
+        groups = inventory["optional_compatibility"]["windows-cp314"]
+        for name in ("audio", "asr", "ocr", "whisper", "cuda"):
+            group = groups[name]
+            self.assertRegex(group["tree_sha256"], "^[a-f0-9]{64}$")
+            for key in group["assets"]:
+                asset = inventory["optional_downloads"][key]
+                self.assertGreater(asset["bytes"], 0)
+                self.assertTrue(asset["url"].startswith("https://"))
+
+    def test_fixed_inputs_and_offline_cache_validation(self):
+        dependencies = (builder.HERE / "test-requirements.txt").read_text("ascii")
+        self.assertIn(f"pypdf=={builder.PYPDF}", dependencies)
+        self.assertIn(builder.SOURCES[builder.PDF_WHL][1], dependencies)
+        for url, digest in builder.SOURCES.values():
+            self.assertTrue(url.startswith("https://"))
+            self.assertRegex(digest, "^[a-f0-9]{64}$")
+        with tempfile.TemporaryDirectory() as name:
+            cache = Path(name)
+            with self.assertRaises(FileNotFoundError):
+                builder.fetch(builder.PY_ZIP, cache, offline=True)
+            (cache / builder.PY_ZIP).write_bytes(b"incorrect")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                builder.fetch(builder.PY_ZIP, cache, offline=False)
+
+    def test_dependency_archive_rejects_nonlocal_names(self):
+        for member in ("../target", "C:/target", "/target", "..\\bad.py", "ads:payload"):
+            with self.subTest(member=member):
+                data = io.BytesIO()
+                with zipfile.ZipFile(data, "w") as z:
+                    z.writestr(member, b"unsafe")
+                with self.assertRaises(ValueError):
+                    builder.library_entries(data.getvalue(), "lib")
+
+    def test_deterministic_zip_and_case_collision_check(self):
+        with tempfile.TemporaryDirectory() as name:
+            target = Path(name) / builder.ZIP_NAME
+            builder.make_zip({"a": b"1", "b": b"2"}, target)
+            before = target.read_bytes()
+            builder.make_zip({"b": b"2", "a": b"1"}, target)
+            self.assertEqual(target.read_bytes(), before)
+            with self.assertRaisesRegex(ValueError, "Windows"):
+                builder.make_zip({"a": b"1", "A": b"2"}, target)
+
+
+if __name__ == "__main__":
+    unittest.main()

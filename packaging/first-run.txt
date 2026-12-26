@@ -1,0 +1,16 @@
+年迹 YearTrace · Windows 10/11 x64 · 本地工作回顾
+
+1. 先通过可信渠道核对安装包 SHA-256。请完整解压，再双击 Install.cmd。
+   本包未签署数字证书。遵循公司设备管理策略，切勿关闭防护或绕过系统提示。
+2. 使用当前 Windows 用户权限安装，无需管理员、系统 Python、Node 或 API Key。
+   默认尝试写入当前用户的 .workbuddy 技能目录和 MCP 配置。原有同名配置若冲突会保留。
+   安装成功后重启 WorkBuddy，输入「用年迹帮我先理清今年做过的工作」。
+3. 从 %LOCALAPPDATA%\YearTrace\YearTrace.cmd 开始。首次只选你有权访问的来源。
+   本地网页运行时保留控制台。关闭控制台即可停止本地服务。
+   不自动搜寻微信、上传姓名或分享全年记录。授权给 WorkBuddy 的结果可能经云端处理。
+4. 离线识别模型为可选组件，单独下载并校验。诊断请双击 Diagnose.cmd。
+   关闭正在使用的年迹和 WorkBuddy 后，重新运行安装可修复或升级。
+   Uninstall.cmd 默认保留数据。完整清理、企业管理和命令行说明见 app\docs\windows.md。
+
+本包内的 Microsoft 可再发行组件仅用于符合微软许可条款的 Windows 环境。
+请遵守 app\runtime\LICENSE.txt 及 app\docs\dependencies.md 所列分发和使用限制。
