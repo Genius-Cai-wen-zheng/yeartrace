@@ -53,9 +53,11 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\YearTrace-Setup-x64.exe
 | 连接器备份 | 首次修改已有配置时先在原文件旁保存 `mcp.json.yeartrace.bak`。已有同名备份会另取随机后缀，保留旧文件。备份可能包含其他连接器的密钥，禁止发送给模型、上传工单或加入版本库 |
 | 用户级 Skill | `%USERPROFILE%\.workbuddy\skills\yeartrace`。发现本地修改和冲突时保留原状 |
 | 开始菜单 | 当前用户「年迹 YearTrace」目录包含启动、演示、诊断和卸载四个快捷方式。若受策略限制，可直接使用安装目录中的 `YearTrace.cmd`、`Demo.cmd`、`Diagnose.cmd` 和 `Uninstall.cmd` |
-| 备用手动配置 | 安装根目录的 `mcp.json` 只含年迹条目。必要时在客户端合并该条目，保留已有服务器。可在技能页上传同目录的 `YearTrace-Skill.zip` |
+| 备用手动配置 | 安装根目录的 `mcp.json` 只含年迹条目。必要时在客户端合并该条目，保留已有服务器。可在技能页上传同目录的 `YearTrace-Skill.zip`，与独立发布的同一构建技能包逐字节相同 |
 
 安装器拒绝符号链接、目录联接、部分云端占位文件及 UNC 网络路径。合并已有配置前，会先把原文件的 Windows 访问控制列表复制到相邻临时文件，再写入内容。无法复制权限、文件超过 4 MiB、有硬链接、标记为脱机或 EFS 加密、含注释或重复键、同名连接器冲突时，保留原配置并提示手动核对。跳过某一步只影响本次安装，不会删除已经安装的配置。
+
+如组织要求手动安装技能，请在核对同一版 `SHA256SUMS.txt` 后，进入 WorkBuddy「技能 → 添加技能 → 上传技能」，直接选择独立的 `YearTrace-Skill.zip`。它只包含 `yeartrace/SKILL.md` 和 `yeartrace/manifest.yaml`，不含运行时、用户资料或模型。技能本身不能启动本地索引，需要在相应电脑另行安装年迹程序并启用 MCP 连接器。已经自动安装且能正常使用时，无需重复上传。
 
 ```powershell
 # 只安装本地应用，保留备用配置和 Skill ZIP
@@ -117,6 +119,6 @@ python packaging/build_windows.py --zip-only
 python packaging/build_windows.py --offline
 ```
 
-输出为 `dist/YearTrace-Windows-x64.zip`、`dist/YearTrace-Setup-x64.exe`、`dist/Install-YearTrace.ps1` 和 `dist/SHA256SUMS.txt`。ZIP 包含应用目录、选定文档、示例和固定依赖。构建脚本只接收已核对摘要的合成聊天、文档、图片和音频，不分发私有项目研究笔记。请勿在分发目录放入私人材料。发布前检查摘要清单以及实际打包内容。构建机使用 `--zip-only` 时以摘要清单列出的文件为准。
+输出位于 `dist/`。完整构建含 `YearTrace-Windows-x64.zip`、`YearTrace-Setup-x64.exe`、`YearTrace-Skill.zip`、`Install-YearTrace.ps1` 和记录这四个文件摘要的 `SHA256SUMS.txt`。使用 `--zip-only` 时仅构建两个 ZIP 和相应摘要清单。应用 ZIP 包含程序、选定文档、示例和固定依赖。技能 ZIP 生成一次，同一份字节用于独立发布和应用内安装。构建脚本只接收已核对摘要的合成聊天、文档、图片和音频，不分发私有项目研究笔记。请勿在分发目录放入私人材料。发布前检查摘要清单以及实际打包内容。
 
 GitHub Actions 工作流的默认任务在 Windows 上运行单元测试和模拟数据集成测试，生成两种安装包，在临时用户目录验证 PowerShell 引导、直接安装、重复安装、修复、诊断、演示、MCP、快捷方式和卸载。Linux 任务额外限制进程地址空间为 256 MiB，检查 10,000 条合成聊天的索引、重复导入和检索。手动触发时可勾选 `models`，在安装包自带的 Windows 解释器里下载固定 CPU 模型并执行真实离线识别，或勾选 `sdk` 验证两代官方 MCP SDK。单独的 `browser.yml` 负责 Chromium 本地网页与模拟云服务确认流程。工作流配置与 Wine 模拟均不能代替真实 Windows 客户端、企业设备策略、中文输入法及普通用户实际体验验证。

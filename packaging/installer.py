@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
-import io
 import json
 import os
 import re
@@ -19,7 +18,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import zipfile
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent
@@ -316,16 +314,6 @@ def smoke(app: Path) -> None:
             raise RuntimeError("MCP stdio 自检失败。请检查安装包和防护软件提示。")
 
 
-def skill_zip(folder: Path) -> bytes:
-    data = io.BytesIO()
-    with zipfile.ZipFile(data, "w") as archive:
-        for file in sorted(folder.rglob("*")):
-            if file.is_file():
-                name = file.relative_to(folder.parent).as_posix()
-                archive.writestr(zipfile.ZipInfo(name), file.read_bytes(), zipfile.ZIP_DEFLATED)
-    return data.getvalue()
-
-
 def batch(lines: str, *, leave_install_dir: bool = False) -> bytes:
     # SETLOCAL restores the current directory at EXIT. On Windows the uninstall
     # command may have been launched with its soon-to-be-removed folder as cwd.
@@ -376,7 +364,7 @@ exit /b 0
 """,
             leave_install_dir=True,
         ),
-        "YearTrace-Skill.zip": skill_zip(app / SKILL),
+        "YearTrace-Skill.zip": (app / "YearTrace-Skill.zip").read_bytes(),
         "mcp.json": encode({"mcpServers": {"yeartrace": mcp_entry(app)}}),
     }
 

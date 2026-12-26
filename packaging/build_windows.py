@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT / "packaging"
 ZIP_NAME = "YearTrace-Windows-x64.zip"
 EXE_NAME = "YearTrace-Setup-x64.exe"
+SKILL_NAME = "YearTrace-Skill.zip"
 BOOTSTRAP = "Install-YearTrace.ps1"
 PYTHON = "3.14.11"
 PYPDF = "6.21.4"
@@ -170,7 +171,7 @@ def source_inventory() -> dict:
     }
 
 
-def make_zip(files: dict[str, bytes], target: Path) -> None:
+def make_zip(files: dict[str, bytes], target: Path | io.BytesIO) -> None:
     """Fixed ordering and timestamps. The archive never contains user-side state."""
     names: set[str] = set()
     with zipfile.ZipFile(target, "w") as archive:
@@ -184,6 +185,20 @@ def make_zip(files: dict[str, bytes], target: Path) -> None:
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             archive.writestr(info, files[name], compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+
+
+def skill_zip(app: dict[str, bytes]) -> bytes:
+    """One archive for distribution and installation, independent of runtime ZIP defaults."""
+    entries = {
+        name.removeprefix("skills/"): data
+        for name, data in app.items()
+        if name.startswith("skills/yeartrace/")
+    }
+    if not {"yeartrace/SKILL.md", "yeartrace/manifest.yaml"}.issubset(entries):
+        raise ValueError("技能包缺少 SKILL.md 或 manifest.yaml")
+    output = io.BytesIO()
+    make_zip(entries, output)
+    return output.getvalue()
 
 
 def cmd(text: str) -> bytes:
@@ -268,6 +283,7 @@ def package(cache: Path, offline: bool) -> dict[str, bytes]:
     }
     if required - app.keys():
         raise ValueError(f"打包缺少文件 {sorted(required - app.keys())}")
+    app[SKILL_NAME] = skill_zip(app)
     app["manifest.json"] = encode(
         {
             "product": "YearTrace",
@@ -329,7 +345,7 @@ def main() -> None:
     parser.add_argument("--cache", type=Path, default=ROOT / "build" / "cache")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     parser.add_argument("--offline", action="store_true", help="禁止下载，要求缓存含全部固定依赖")
-    parser.add_argument("--zip-only", action="store_true", help="仅构建 ZIP，无需 Go")
+    parser.add_argument("--zip-only", action="store_true", help="仅构建应用与技能 ZIP，无需 Go")
     parser.add_argument("--sources", action="store_true", help="仅列出软件和模型来源，不联网或构建")
     parser.add_argument("--go", default="go", help="Go 命令（可指定绝对路径）")
     args = parser.parse_args()
@@ -341,8 +357,11 @@ def main() -> None:
     with tempfile.TemporaryDirectory(dir=output) as name:
         folder = Path(name)
         zip_path, exe_path = folder / ZIP_NAME, folder / EXE_NAME
-        make_zip(package(args.cache, args.offline), zip_path)
-        artifacts = [zip_path]
+        files = package(args.cache, args.offline)
+        make_zip(files, zip_path)
+        skill_path = folder / SKILL_NAME
+        skill_path.write_bytes(files[f"app/{SKILL_NAME}"])
+        artifacts = [zip_path, skill_path]
         if not args.zip_only:
             make_exe(zip_path, exe_path, args.go)
             artifacts.append(exe_path)

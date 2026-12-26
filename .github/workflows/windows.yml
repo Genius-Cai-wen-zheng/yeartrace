@@ -95,6 +95,7 @@ jobs:
           path: |
             dist/YearTrace-Setup-x64.exe
             dist/YearTrace-Windows-x64.zip
+            dist/YearTrace-Skill.zip
             dist/Install-YearTrace.ps1
             dist/SHA256SUMS.txt
           if-no-files-found: error

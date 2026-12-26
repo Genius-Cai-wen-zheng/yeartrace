@@ -310,14 +310,14 @@ def _chat(c,home,j,cfg,stop):
         cfg["total"]=count
         c.execute("UPDATE jobs SET config=? WHERE id=?",(dump(cfg),ix))
     _note(c,ix,"批量导入 · 按时间与会话筛选")
-    t=time.monotonic()
+    t=time.perf_counter()
     pos=j["cursor"]
     def checkpoint():
         nonlocal t
         verify()
         c.execute("UPDATE jobs SET cursor=?,config=?,elapsed=elapsed+?,updated=? WHERE id=?",
-                  (pos,dump(cfg),time.monotonic()-t,now(),ix))
-        t=time.monotonic()
+                  (pos,dump(cfg),time.perf_counter()-t,now(),ix))
+        t=time.perf_counter()
         c.commit()
     for index,(n,row,meta) in enumerate(chats.record_stream(path),1):
         if index<=j["cursor"]:
@@ -457,7 +457,7 @@ def run_one(home,stop=None,ix=None):
                         break
                     c.execute("UPDATE tasks SET state='processing' WHERE id=?",(task["id"],))
                     c.commit()
-                    started=time.monotonic()
+                    started=time.perf_counter()
                     try:
                         status,msg=_process(c,home,j,cfg,task)
                     except Exception as e:
@@ -465,7 +465,7 @@ def run_one(home,stop=None,ix=None):
                         status,msg="failed",_error(e)
                         if cloud and not isinstance(e,(FileNotFoundError,PermissionError)):
                             msg="服务不可用、输入变化或校验失败，请核对凭据及账单后重试"
-                    elapsed=time.monotonic()-started
+                    elapsed=time.perf_counter()-started
                     c.execute("UPDATE tasks SET state=?,message=?,elapsed=? WHERE id=?",(status,msg[:300],elapsed,task["id"]))
                     c.execute("UPDATE jobs SET elapsed=elapsed+?,updated=? WHERE id=?",(elapsed,now(),ix))
                     c.commit()

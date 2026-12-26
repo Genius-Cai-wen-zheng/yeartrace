@@ -50,6 +50,7 @@ class InstallationTests(unittest.TestCase):
             "skills/yeartrace/SKILL.md": version.encode(),
             "skills/yeartrace/manifest.yaml": b"name: yeartrace",
         }
+        files[builder.SKILL_NAME] = builder.skill_zip(files)
         for name, data in files.items():
             path = self.source / name
             path.parent.mkdir(exist_ok=True, parents=True)
@@ -104,6 +105,10 @@ class InstallationTests(unittest.TestCase):
         self.install(skip=True)
         self.assertFalse(self.skill.exists())
         self.assertFalse(self.config.exists())
+        self.assertEqual(
+            (self.root / builder.SKILL_NAME).read_bytes(),
+            (self.source / builder.SKILL_NAME).read_bytes(),
+        )
         with zipfile.ZipFile(self.root / "YearTrace-Skill.zip") as archive:
             self.assertEqual(
                 sorted(archive.namelist()), ["yeartrace/SKILL.md", "yeartrace/manifest.yaml"]
@@ -337,6 +342,23 @@ class InstallationTests(unittest.TestCase):
 
 
 class BuildTests(unittest.TestCase):
+    def test_skill_archive_is_isolated_repeatable_and_complete(self):
+        entries = {
+            "skills/yeartrace/SKILL.md": "年度核对".encode(),
+            "skills/yeartrace/manifest.yaml": b"name: yeartrace",
+            "skills/other/SKILL.md": b"unexpected",
+            "docs/private.md": b"never",
+        }
+        archive = builder.skill_zip(entries)
+        self.assertEqual(archive, builder.skill_zip(dict(reversed(entries.items()))))
+        with zipfile.ZipFile(io.BytesIO(archive)) as z:
+            self.assertEqual(z.namelist(), ["yeartrace/SKILL.md", "yeartrace/manifest.yaml"])
+            for path in z.namelist():
+                self.assertEqual(z.read(path), entries[f"skills/{path}"])
+        del entries["skills/yeartrace/manifest.yaml"]
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            builder.skill_zip(entries)
+
     def test_source_inventory_covers_locked_windows_assets(self):
         inventory = builder.source_inventory()
         self.assertEqual(set(inventory["bundled"]), set(builder.SOURCES))

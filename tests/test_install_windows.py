@@ -46,6 +46,7 @@ class WindowsReleaseTests(unittest.TestCase):
         self.menu = Path(self.env["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/年迹 YearTrace"
         self.zip = Path(DIST).resolve() / "YearTrace-Windows-x64.zip"
         self.exe = self.zip.parent / "YearTrace-Setup-x64.exe"
+        self.skill = self.zip.parent / "YearTrace-Skill.zip"
         self.unpack = folder / "解压 安装"
         with zipfile.ZipFile(self.zip) as z:
             self.assertNotIn("app/docs/reference.md", {path.casefold() for path in z.namelist()})
@@ -107,14 +108,16 @@ class WindowsReleaseTests(unittest.TestCase):
 
     def test_setup_repair_cli_mcp_and_removal(self):
         names = set()
+        expected = {self.zip.name, self.exe.name, self.skill.name, "Install-YearTrace.ps1"}
         for line in (self.zip.parent / "SHA256SUMS.txt").read_text("ascii").splitlines():
             checksum, name = line.split()
             names.add(name)
-            self.assertIn(name, {self.zip.name, self.exe.name, "Install-YearTrace.ps1"})
+            self.assertIn(name, expected)
             self.assertEqual(
                 hashlib.sha256((self.zip.parent / name).read_bytes()).hexdigest(), checksum
             )
-        self.assertEqual(names, {self.zip.name, self.exe.name, "Install-YearTrace.ps1"})
+        self.assertEqual(names, expected)
+        self.assertEqual((self.unpack / "app" / self.skill.name).read_bytes(), self.skill.read_bytes())
         original = b'\xef\xbb\xbf{ "mcpServers": { "other": {"command": "other.exe"} } }\r\n'
         self.config.write_bytes(original)
         self.execute(self.exe, "--quiet")
@@ -132,9 +135,11 @@ class WindowsReleaseTests(unittest.TestCase):
         self.assertFalse(self.data.exists(), "recognition check should not create an index")
         self.assertFalse(any(self.temp.glob("YearTrace-setup-*")))
         self.assertTrue((self.wb / "skills" / "yeartrace" / "SKILL.md").exists())
-        with zipfile.ZipFile(self.root / "YearTrace-Skill.zip") as skill:
-            self.assertIn("yeartrace/SKILL.md", skill.namelist())
-            self.assertIn("yeartrace/manifest.yaml", skill.namelist())
+        self.assertEqual((self.root / self.skill.name).read_bytes(), self.skill.read_bytes())
+        with zipfile.ZipFile(self.root / self.skill.name) as skill:
+            self.assertEqual(skill.namelist(), ["yeartrace/SKILL.md", "yeartrace/manifest.yaml"])
+            for name in skill.namelist():
+                self.assertEqual(skill.read(name), (self.wb / "skills" / name).read_bytes())
         integrated = self.config.read_bytes()
         entry = json.loads(integrated)["mcpServers"]["yeartrace"]
         self.assertEqual(entry["command"], str(self.command))
