@@ -169,14 +169,34 @@ def _install(work, files):
 
 
 def _remove(work, files):
-    # Never use a path from a marker supplied by the workspace. Only remove
-    # known files matched against the current install and the selected library.
-    for name, content in files.items():
-        path = work / name
-        if not _matches(path, content):
-            raise ValueError("文件已改变，已停止移除")
-        path.unlink()
-        for folder in path.parents:
+    # Never use a path from a workspace marker. Only remove files whose bytes
+    # match this installation and library. Defer directory cleanup until all
+    # files have gone, so a Windows sharing violation remains retryable.
+    removed = {}
+    try:
+        for name, content in files.items():
+            path = work / name
+            if not _matches(path, content):
+                raise ValueError("文件已改变，已停止移除")
+            path.unlink()
+            removed[name] = content
+    except (OSError, ValueError) as exc:
+        failures = []
+        for name, content in removed.items():
+            try:
+                # Restore independently, using exclusive creation. A concurrent
+                # edit may block one file but must not prevent restoring others.
+                if not _matches(work / name, content):
+                    _install(work, {name: content})
+            except (OSError, ValueError):
+                failures.append(name)
+        if failures:
+            raise ValueError(
+                "工作区文件被占用或同时发生变化，未完全恢复。请保留个人文件并核对原配置"
+            ) from exc
+        raise
+    for name in files:
+        for folder in (work / name).parents:
             if folder == work:
                 break
             with suppress(OSError):

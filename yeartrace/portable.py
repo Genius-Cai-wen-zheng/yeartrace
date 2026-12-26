@@ -32,7 +32,22 @@ _COLUMNS = {
 }
 _INDEX = ("meta", "chat", "person", "member", "place", "message", "media")
 _NUMERIC = frozenset(
-    "id chat person is_group local ts sender server flags message pending suspect incomplete fallback".split()
+    [
+        "id",
+        "chat",
+        "person",
+        "is_group",
+        "local",
+        "ts",
+        "sender",
+        "server",
+        "flags",
+        "message",
+        "pending",
+        "suspect",
+        "incomplete",
+        "fallback",
+    ]
 )
 
 
@@ -100,6 +115,8 @@ def _stamp(path: Path):
 
 
 def _check_path(value):
+    if not isinstance(value, (Path, str)) or not value:
+        raise ValueError("请明确选择本机 .sqlite 静态副本。")
     path = Path(value)
     if (
         not path.is_absolute()
@@ -109,6 +126,12 @@ def _check_path(value):
         or (os.name == "nt" and ":" in str(path)[2:])
     ):
         raise ValueError("请明确选择本机 .sqlite 静态副本。")
+    if os.name == "nt":
+        # Check mapped drives before opening a file. A drive letter alone is
+        # not evidence of a local filesystem.
+        from .protection import _local_path
+
+        _local_path(path)
     for parent in reversed(path.parents):
         info = parent.lstat()
         if (
@@ -160,7 +183,8 @@ def _allow_tables(c, names):
             or any(col["hidden"] for col in info)
             or any(
                 col["type"].upper() != _affinity(name, col["name"])
-                for col in info if col["name"] in required
+                for col in info
+                if col["name"] in required
             )
         ):
             raise ValueError(_INVALID)
@@ -325,7 +349,8 @@ def _adapt(c, aux, item, version, ambiguous):
     group = item["is_group"]
     flags = item["flags"]
     if (
-        not room or room != item["room_id"]
+        not room
+        or room != item["room_id"]
         or group not in (0, 1)
         or any(type(item[x]) is not int for x in ("id", "local", "ts", "server", "flags"))
         or item["local"] < 0

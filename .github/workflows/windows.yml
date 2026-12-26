@@ -88,7 +88,10 @@ jobs:
         env:
           YEARTRACE_TEST_DIST: ${{ github.workspace }}\dist
           YEARTRACE_TEST_BOOTSTRAP: "1"
-        run: python tests/test_install_windows.py -v
+        run: |
+          python tests/test_install_windows.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/test_installed_agents.py -v
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: YearTrace-Windows-x64

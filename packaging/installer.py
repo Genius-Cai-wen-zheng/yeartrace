@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent
@@ -211,6 +212,36 @@ def remove_tree(path: Path) -> None:
     check_tree(path)
     if path.exists():
         shutil.rmtree(path)
+
+
+_RENAME_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.6, 0.8)
+
+
+def move_directory(source: Path, target: Path, *, manifest_sha: str | None = None) -> None:
+    """Allow Windows a short time to release the just-tested embedded runtime."""
+    plain(source)
+    original = source.lstat()
+    if not stat.S_ISDIR(original.st_mode):
+        raise ValueError("仅支持移动安装目录")
+    for attempt in range(len(_RENAME_DELAYS) + 1):
+        plain(source)
+        plain(target)
+        if not os.path.samestat(source.lstat(), original) or target.exists():
+            raise ValueError("移动目录时发现并发更改，已停止")
+        if attempt and manifest_sha is not None:
+            # Time spent waiting must not turn a modified staging tree into an
+            # approved installation, even if the local manifest also changed.
+            verify(source)
+            if sha_file(source / MANIFEST) != manifest_sha:
+                raise ValueError("重试前应用清单已变化，已停止")
+        try:
+            # On Windows rename refuses to overwrite a concurrently created path.
+            os.rename(source, target)
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == len(_RENAME_DELAYS):
+                raise
+            time.sleep(_RENAME_DELAYS[attempt])
 
 
 def ensure_idle(app: Path) -> None:
@@ -465,6 +496,9 @@ class Setup:
 
     def deploy(self) -> None:
         manifest = verify(self.source)
+        if manifest.get("edition", "trial") == "trial":
+            print("[试用版] 年迹试用版不收取授权费。当前项目构建没有 Authenticode 发布者签名。")
+            print("请从独立可信渠道核对安装包 SHA-256，勿关闭安全防护或绕过单位管理策略。")
         digest = sha_file(self.source / MANIFEST)
         stage, previous = self.root / "app.staging", self.root / "app.previous"
         if self.app.resolve() == self.source.resolve():
@@ -478,7 +512,7 @@ class Setup:
             raise ValueError("暂存目录已被其他文件占用，未覆盖")
         # A stopped copy cannot replace a working install. Recover a stopped rename first.
         if previous.exists() and not self.app.exists():
-            os.replace(previous, self.app)
+            move_directory(previous, self.app)
         if pending and (self.app / MANIFEST).is_file() and sha_file(self.app / MANIFEST) == pending:
             complete = verify(self.app)
             self.state.update(
@@ -511,9 +545,11 @@ class Setup:
             verify(stage)
             smoke(stage)
             if self.app.exists():
-                os.replace(self.app, previous)
+                move_directory(self.app, previous)
+            swapped = False
             try:
-                os.replace(stage, self.app)
+                move_directory(stage, self.app, manifest_sha=digest)
+                swapped = True
                 self.state.update(
                     version=manifest["version"],
                     manifest=digest,
@@ -521,10 +557,10 @@ class Setup:
                 )
                 self.save()
             except BaseException:
-                if self.app.exists():
-                    os.replace(self.app, stage)
-                if previous.exists():
-                    os.replace(previous, self.app)
+                if swapped:
+                    move_directory(self.app, stage)
+                if previous.exists() and not self.app.exists():
+                    move_directory(previous, self.app)
                 raise
         finally:
             if stage.exists():

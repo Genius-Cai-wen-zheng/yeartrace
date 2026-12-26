@@ -57,6 +57,7 @@ class InstallationTests(unittest.TestCase):
             path.write_bytes(data)
         manifest = {
             "version": version,
+            "edition": "trial",
             "format": 1,
             "product": "YearTrace",
             "files": {k: setup.sha(v) for k, v in files.items()},
@@ -83,6 +84,8 @@ class InstallationTests(unittest.TestCase):
         self.config.write_bytes(original)
         first = self.install()
         self.assertEqual(first.warnings, [])
+        self.assertIn("Authenticode", str(self.output.call_args_list))
+        self.assertIn("SHA-256", str(self.output.call_args_list))
         self.assertEqual(self.backup.read_bytes(), original)
         merged = json.loads(self.config.read_bytes())
         self.assertEqual(merged["mcpServers"]["yeartrace"], setup.mcp_entry(self.app))
@@ -250,6 +253,84 @@ class InstallationTests(unittest.TestCase):
         self.install()
         self.assertEqual(setup.verify(self.app)["version"], "0.2.0")
         self.assertEqual((self.skill / "SKILL.md").read_text(encoding="utf8"), "0.2.0")
+
+    @staticmethod
+    def lock_error(code):
+        exc = OSError("simulated Windows lock")
+        exc.winerror = code
+        return exc
+
+    def test_temporary_stage_handle_releases_after_bounded_windows_retries(self):
+        rename = os.rename
+        failures = [self.lock_error(code) for code in (5, 32, 33)]
+
+        def delayed(source, target):
+            if source.name == "app.staging" and failures:
+                raise failures.pop(0)
+            return rename(source, target)
+
+        with (
+            patch.object(setup.os, "rename", side_effect=delayed),
+            patch.object(setup.time, "sleep") as sleep,
+        ):
+            self.install(skip=True)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.05, 0.1, 0.2])
+        self.assertEqual(setup.verify(self.app), setup.verify(self.source))
+        self.assertFalse((self.root / "app.staging").exists())
+
+    def test_persistent_lock_restores_previous_version_and_releases_for_repair(self):
+        self.install()
+        self.fixture("0.2.0")
+        rename = os.rename
+
+        def blocked(source, target):
+            if source.name == "app.staging":
+                raise self.lock_error(5)
+            return rename(source, target)
+
+        with (
+            patch.object(setup.os, "rename", side_effect=blocked),
+            patch.object(setup.time, "sleep") as sleep,
+            self.assertRaises(OSError),
+        ):
+            self.install()
+        self.assertEqual(sleep.call_count, len(setup._RENAME_DELAYS))
+        self.assertLess(sum(call.args[0] for call in sleep.call_args_list), 3)
+        self.assertEqual(setup.verify(self.app)["version"], "0.1.0")
+        self.assertEqual((self.skill / "SKILL.md").read_bytes(), b"0.1.0")
+        self.assertFalse((self.root / "app.previous").exists())
+        self.install()
+        self.assertEqual(setup.verify(self.app)["version"], "0.2.0")
+
+    def test_retry_never_trusts_a_different_self_consistent_release(self):
+        digest = setup.sha_file(self.source / setup.MANIFEST)
+        with (
+            patch.object(setup.os, "rename", side_effect=self.lock_error(32)) as move,
+            patch.object(setup.time, "sleep", side_effect=lambda _: self.fixture("0.2.0")),
+            self.assertRaisesRegex(ValueError, "清单"),
+        ):
+            setup.move_directory(self.source, self.temp / "target", manifest_sha=digest)
+        move.assert_called_once()
+        self.assertEqual(setup.verify(self.source)["version"], "0.2.0")
+
+    def test_retry_refuses_a_new_target_and_does_not_retry_unrelated_errors(self):
+        target = self.temp / "target"
+        with (
+            patch.object(setup.os, "rename", side_effect=self.lock_error(112)),
+            patch.object(setup.time, "sleep") as sleep,
+            self.assertRaises(OSError),
+        ):
+            setup.move_directory(self.source, target)
+        sleep.assert_not_called()
+        with (
+            patch.object(setup.os, "rename", side_effect=self.lock_error(33)) as move,
+            patch.object(setup.time, "sleep", side_effect=lambda _: target.mkdir()),
+            self.assertRaisesRegex(ValueError, "并发"),
+        ):
+            setup.move_directory(self.source, target)
+        move.assert_called_once()
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertEqual(setup.verify(self.source)["version"], "0.1.0")
 
     def test_recover_interrupted_upgrade_before_and_after_swap(self):
         for after in (False, True):

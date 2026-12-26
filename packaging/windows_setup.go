@@ -13,45 +13,62 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 )
 
 //go:embed YearTrace-Windows-x64.zip
 var payload []byte
 
-func extract(root string) error {
+type staging struct {
+	root    *os.Root
+	created []string
+}
+
+func (s *staging) extract() error {
 	archive, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
 	if err != nil {
 		return err
 	}
 	remaining := uint64(200 << 20)
+	dirs := map[string]bool{".": true}
 	for _, f := range archive.File {
 		if !filepath.IsLocal(f.Name) || !f.Mode().IsRegular() || strings.Contains(f.Name, ":") ||
 			f.UncompressedSize64 > remaining {
 			return fmt.Errorf("invalid setup file")
 		}
 		remaining -= f.UncompressedSize64
-		dest := filepath.Join(root, filepath.FromSlash(f.Name))
-		if err = os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
-			return err
+		dest := filepath.FromSlash(f.Name)
+		parent := "."
+		for _, part := range strings.Split(filepath.Dir(dest), string(os.PathSeparator)) {
+			parent = filepath.Join(parent, part)
+			if !dirs[parent] {
+				if err = s.root.Mkdir(parent, 0700); err != nil {
+					return err
+				}
+				dirs[parent] = true
+				s.created = append(s.created, parent)
+			}
 		}
 		// Close every file before executing the runtime or cleaning the temporary folder.
-		if err = writeFile(f, dest); err != nil {
+		if err = s.writeFile(f, dest); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func writeFile(f *zip.File, dest string) error {
+func (s *staging) writeFile(f *zip.File, dest string) error {
 	input, err := f.Open()
 	if err != nil {
 		return err
 	}
 	defer input.Close()
-	output, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	output, err := s.root.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
+	s.created = append(s.created, dest)
 	_, err = io.Copy(output, input)
 	closeErr := output.Close()
 	if err != nil {
@@ -60,13 +77,61 @@ func writeFile(f *zip.File, dest string) error {
 	return closeErr
 }
 
+// Remove only entries created by this invocation, children first. No recursive
+// deletion. Root operations cannot escape the temporary directory via junctions.
+func (s *staging) clean(dir string, original os.FileInfo) {
+	defer s.root.Close()
+	for _, delay := range []time.Duration{0, 60, 120, 250, 500, 1000} {
+		time.Sleep(delay * time.Millisecond)
+		for len(s.created) > 0 {
+			last := len(s.created) - 1
+			if err := s.root.Remove(s.created[last]); err != nil && !os.IsNotExist(err) {
+				break
+			}
+			s.created = s.created[:last]
+		}
+		if len(s.created) != 0 {
+			continue
+		}
+		s.root.Close()
+		current, err := os.Lstat(dir)
+		if os.IsNotExist(err) {
+			return
+		}
+		if err != nil {
+			continue
+		}
+		attr, ok := current.Sys().(*syscall.Win32FileAttributeData)
+		if !ok || attr.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+			!os.SameFile(current, original) {
+			break
+		}
+		if err = os.Remove(dir); err == nil || os.IsNotExist(err) {
+			return
+		}
+	}
+	fmt.Fprintln(os.Stderr, "YearTrace: temporary setup files may remain in TEMP.")
+}
+
 func setup(args []string) error {
 	dir, err := os.MkdirTemp("", "YearTrace-setup-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
-	if err = extract(dir); err != nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		os.Remove(dir)
+		return err
+	}
+	original, err := root.Stat(".")
+	if err != nil {
+		root.Close()
+		os.Remove(dir)
+		return err
+	}
+	files := staging{root: root}
+	defer files.clean(dir, original)
+	if err = files.extract(); err != nil {
 		return err
 	}
 	action := "install"

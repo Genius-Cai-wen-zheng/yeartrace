@@ -39,6 +39,12 @@ def safe_path(path, home, *, directory=False):
     path = Path(path).expanduser()
     if not path.is_absolute() or ".." in path.parts:
         raise ValueError("需要绝对路径，且不能包含上级跳转")
+    if os.name == "nt":
+        # Test the drive type before the first filesystem read. UNC syntax alone
+        # does not detect shares assigned to a local drive letter.
+        from .protection import _local_path
+
+        _local_path(path)
     if path == Path(path.anchor) or (directory and path == Path.home()):
         raise ValueError("范围过大，请选择具体工作子目录")
     for part in (*reversed(path.parents), path):

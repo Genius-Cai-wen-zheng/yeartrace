@@ -133,6 +133,45 @@ class AgentProjectTests(unittest.TestCase):
         self.assertEqual((self.workspace / ".codex/config.toml").read_bytes(), b"existing")
         self.assertFalse((self.workspace / ".agents").exists())
 
+    def test_locked_workspace_file_restores_all_files_and_can_retry(self):
+        self.action("install", "claude")
+        snapshot = {p: p.read_bytes() for p in self.workspace.rglob("*") if p.is_file()}
+        original = Path.unlink
+        for locked in snapshot:
+
+            def deny(path, *args, locked_file=locked, **kwargs):
+                if path == locked_file:
+                    raise PermissionError
+                return original(path, *args, **kwargs)
+
+            with (
+                self.subTest(locked=locked),
+                patch.object(Path, "unlink", deny),
+                self.assertRaises((OSError, ValueError)),
+            ):
+                self.action("remove", "claude")
+            self.assertEqual(
+                snapshot, {p: p.read_bytes() for p in self.workspace.rglob("*") if p.is_file()}
+            )
+        self.assertEqual("removed", self.action("remove", "claude")["status"])
+
+    def test_rollback_never_overwrites_a_new_user_edit(self):
+        self.action("install", "claude")
+        original = Path.unlink
+        config, skill = [self.workspace / name for name in agents.TARGETS["claude"]]
+
+        def concurrent(path, *args, **kwargs):
+            if path.name == agents.MARKER:
+                skill.write_text("changed by owner", "utf-8")
+                raise PermissionError
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", concurrent), self.assertRaises(ValueError):
+            self.action("remove", "claude")
+        self.assertEqual("changed by owner", skill.read_text("utf-8"))
+        self.assertTrue(config.exists())
+        self.assertTrue((self.workspace / agents.MARKER).exists())
+
     def test_nested_library_variable_or_parent_jump_rejected(self):
         original = self.workspace
         for path in (
